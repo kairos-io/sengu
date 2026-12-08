@@ -76,6 +76,10 @@ check "NetworkManager and its wait-online are enabled" \
 
 check "the boot stage persists saved networks and Bluetooth pairings" \
     "grep -q /etc/NetworkManager/system-connections /system/oem/94_sengu_state.yaml && grep -q /var/lib/bluetooth /system/oem/94_sengu_state.yaml"
+# A Trusted Boot image makes root the owner of every file, so polkitd must be
+# able to read the shipped rules whoever owns their directory.
+check "polkitd can read the shipped rules without owning them" \
+    "[ ! -d /usr/share/polkit-1/rules.d ] || [ \"\$(stat -c %a /usr/share/polkit-1/rules.d)\" = 755 ]"
 check "getty@tty1 is enabled, not masked" "$(ena getty@tty1.service)"
 # Kairos' 09_systemd_services.yaml runs this at every boot; on a masked unit it
 # fails and the boot logs "failed to run systemctl enable getty@tty1".

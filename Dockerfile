@@ -7394,14 +7394,17 @@ RUN chmod 1777 /tmp; \
     fi; \
     # polkit (Sway, i3, COSMIC and niri): polkitd runs the daemon, which D-Bus
     # starts on the first request (polkit.service needs no enable link). The agent helper is
-    # what checks a password for the prompt, so it must be setuid root, and the
-    # rules directories must be readable by polkitd only.
+    # what checks a password for the prompt, so it must be setuid root.
+    # /usr/share/polkit-1/rules.d must be readable without relying on its
+    # owner: a Trusted Boot image keeps no file ownership (every file of its
+    # /usr is root's), so a directory only polkitd may read is closed to
+    # polkitd there, and no rule loads.
     if [ -d /usr/lib/polkit-1 ]; then \
       useradd -r -M -d / -s /usr/sbin/nologin polkitd; \
       chmod 4755 /usr/lib/polkit-1/polkit-agent-helper-1; \
-      for d in /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d; do \
-        mkdir -p "$d" && chown polkitd:root "$d" && chmod 700 "$d"; \
-      done; \
+      mkdir -p /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d; \
+      chown polkitd:root /etc/polkit-1/rules.d && chmod 700 /etc/polkit-1/rules.d; \
+      chmod 755 /usr/share/polkit-1/rules.d; \
     fi; \
     # pam_unix checks a password through this helper when the caller is not
     # root, which is how every screen locker unlocks (Noctalia's, COSMIC's).
@@ -7668,9 +7671,9 @@ RUN chmod 1777 /tmp; \
       /etc/systemd/system/multi-user.target.wants/docker.service; \
     useradd -r -M -d / -s /usr/sbin/nologin polkitd; \
     chmod 4755 /usr/lib/polkit-1/polkit-agent-helper-1; \
-    for d in /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d; do \
-      mkdir -p "$d" && chown polkitd:root "$d" && chmod 700 "$d"; \
-    done; \
+    mkdir -p /etc/polkit-1/rules.d /usr/share/polkit-1/rules.d; \
+    chown polkitd:root /etc/polkit-1/rules.d && chmod 700 /etc/polkit-1/rules.d; \
+    chmod 755 /usr/share/polkit-1/rules.d; \
     # NetworkManager only, as on the desktop. systemd-networkd is disabled in
     # the kairos stage, after kairos-init, which enables it.
     systemctl enable NetworkManager.service; \
