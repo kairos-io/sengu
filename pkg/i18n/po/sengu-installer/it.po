@@ -88,8 +88,12 @@ msgid "Welcome to Sengu"
 msgstr "Benvenuto in Sengu"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "An immutable Linux desktop, built on Hadron. The system is a read-only image. An update arrives as a whole new image, and a bad one rolls back by itself."
-msgstr "Un desktop Linux immutabile, basato su Hadron. Il sistema è un'immagine di sola lettura. Un aggiornamento arriva come un'immagine nuova e completa, e uno difettoso torna indietro da solo."
+msgid "A Linux desktop with less to look after. Each update is a complete new system, and Sengu keeps the one you had before. If the new system does not start, the computer starts the previous one by itself."
+msgstr "Un desktop Linux con meno cose a cui badare. Ogni aggiornamento è un sistema nuovo e completo, e Sengu conserva quello che avevi prima. Se il nuovo sistema non si avvia, il computer avvia da solo quello precedente."
+
+#: cmd/sengu-install-gui/pages.go
+msgid "Next come a few questions. Nothing is erased until you click Erase and install at the end."
+msgstr "Ora arrivano alcune domande. Non viene cancellato nulla finché non fai clic su Cancella e installa, alla fine."
 
 #: cmd/sengu-install-gui/pages.go
 msgid "No graphics driver for this GPU: the screen is drawn in software, so it can be slow."
@@ -104,28 +108,28 @@ msgid "The graphics driver is off or did not load (for example, nomodeset): the 
 msgstr "Il driver grafico è disattivato o non si è caricato (per esempio con nomodeset): lo schermo è disegnato via software, quindi può essere lento."
 
 #: cmd/sengu-install-gui/pages.go
-msgid "ACTIVE"
-msgstr "ATTIVA"
+msgid "IN USE"
+msgstr "IN USO"
 
 #: cmd/sengu-install-gui/pages.go
 msgid "runs your desktop"
 msgstr "esegue il tuo desktop"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "PASSIVE"
-msgstr "PASSIVA"
+msgid "PREVIOUS"
+msgstr "PRECEDENTE"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "takes the next update"
-msgstr "riceve il prossimo aggiornamento"
+msgid "kept, so you can go back"
+msgstr "resta, per tornare indietro"
 
 #: cmd/sengu-install-gui/pages.go
 msgid "RECOVERY"
 msgstr "RIPRISTINO"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "the way back"
-msgstr "la via del ritorno"
+msgid "to repair or start again"
+msgstr "per riparare o ricominciare"
 
 #: cmd/sengu-install-gui/pages.go
 #: cmd/sengu-install-gui/window.go
@@ -451,12 +455,12 @@ msgid "Encrypted"
 msgstr "Cifrato"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "Recovery image ready"
-msgstr "Immagine di ripristino pronta"
+msgid "Recovery system ready"
+msgstr "Sistema di ripristino pronto"
 
 #: cmd/sengu-install-gui/pages.go
-msgid "Updates roll back by themselves"
-msgstr "Gli aggiornamenti tornano indietro da soli"
+msgid "The previous system is kept"
+msgstr "Il sistema precedente viene conservato"
 
 #: cmd/sengu-install-gui/pages.go
 msgid "Sengu is installed"

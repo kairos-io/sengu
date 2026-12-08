@@ -154,21 +154,34 @@ func (u *UI) welcome(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					// In software rendering the page has one more
+					// paragraph, and at 1024x768 it has no room for
+					// both: the mark gives its place to the words.
+					if u.software {
+						return layout.Dimensions{}
+					}
 					// The mark lit, as the splash leaves it; its side
 					// breathes a little out and back.
-					return guikit.Mark(gtx, 112, true, 1, 0.5*(1+guikit.Breath(u.now())))
+					d := guikit.Mark(gtx, 112, true, 1, 0.5*(1+guikit.Breath(u.now())))
+					d.Size.Y += guikit.Dp(gtx, 36)
+					return d
 				}),
-				guikit.VGap(36),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.Label(gtx, guikit.StHero, guikit.ColText, i18n.T("Welcome to Sengu"))
 				}),
 				guikit.VGap(14),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, guikit.Dp(gtx, 500))
-					return u.LabelLines(gtx, guikit.StLead, guikit.ColText2, 1.55, i18n.T("An immutable Linux desktop, built on Hadron. The system is a read-only image. An update arrives as a whole new image, and a bad one rolls back by itself."))
+					return u.LabelLines(gtx, guikit.StLead, guikit.ColText2, 1.55, i18n.T("A Linux desktop with less to look after. Each update is a complete new system, and Sengu keeps the one you had before. If the new system does not start, the computer starts the previous one by itself."))
 				}),
 				guikit.VGap(40),
 				layout.Rigid(u.images),
+				guikit.VGap(24),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					// What a person fears on this page is the disk: say
+					// when it is written, with the button's own label.
+					return u.LabelLines(gtx, guikit.StSmall, guikit.ColText2, 1.45, i18n.T("Next come a few questions. Nothing is erased until you click Erase and install at the end."))
+				}),
 				layout.Rigid(u.softwareNote),
 			)
 		})
@@ -206,11 +219,12 @@ func (u *UI) softwareNote(gtx layout.Context) layout.Dimensions {
 	})
 }
 
-// images is the welcome page's row of the three system images, the row the
-// splash draws while booting: the one you run, the one that takes the next
-// update, and the way back.
+// images is the welcome page's row of the three systems on the disk: the
+// one you run, the one you had before, and the one that repairs. The labels
+// are the website's and Sengu System's words, not the image names (active,
+// passive), which mean nothing to a person who installs for the first time.
 func (u *UI) images(gtx layout.Context) layout.Dimensions {
-	names := [3][2]string{{i18n.T("ACTIVE"), i18n.T("runs your desktop")}, {i18n.T("PASSIVE"), i18n.T("takes the next update")}, {i18n.T("RECOVERY"), i18n.T("the way back")}}
+	names := [3][2]string{{i18n.T("IN USE"), i18n.T("runs your desktop")}, {i18n.T("PREVIOUS"), i18n.T("kept, so you can go back")}, {i18n.T("RECOVERY"), i18n.T("to repair or start again")}}
 	var kids []layout.FlexChild
 	for i, n := range names {
 		i, n := i, n
@@ -1311,7 +1325,7 @@ func (u *UI) done(gtx layout.Context) layout.Dimensions {
 	if s.encrypt {
 		checks = append(checks, i18n.T("Encrypted"))
 	}
-	checks = append(checks, i18n.T("Recovery image ready"), i18n.T("Updates roll back by themselves"))
+	checks = append(checks, i18n.T("Recovery system ready"), i18n.T("The previous system is kept"))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min = gtx.Constraints.Max

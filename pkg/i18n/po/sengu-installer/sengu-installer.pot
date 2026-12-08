@@ -86,7 +86,11 @@ msgid "Welcome to Sengu"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "An immutable Linux desktop, built on Hadron. The system is a read-only image. An update arrives as a whole new image, and a bad one rolls back by itself."
+msgid "A Linux desktop with less to look after. Each update is a complete new system, and Sengu keeps the one you had before. If the new system does not start, the computer starts the previous one by itself."
+msgstr ""
+
+#: cmd/sengu-install-gui/pages.go
+msgid "Next come a few questions. Nothing is erased until you click Erase and install at the end."
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
@@ -102,7 +106,7 @@ msgid "The graphics driver is off or did not load (for example, nomodeset): the 
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "ACTIVE"
+msgid "IN USE"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
@@ -110,11 +114,11 @@ msgid "runs your desktop"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "PASSIVE"
+msgid "PREVIOUS"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "takes the next update"
+msgid "kept, so you can go back"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
@@ -122,7 +126,7 @@ msgid "RECOVERY"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "the way back"
+msgid "to repair or start again"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
@@ -449,11 +453,11 @@ msgid "Encrypted"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "Recovery image ready"
+msgid "Recovery system ready"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go
-msgid "Updates roll back by themselves"
+msgid "The previous system is kept"
 msgstr ""
 
 #: cmd/sengu-install-gui/pages.go

@@ -3925,7 +3925,7 @@ msgid "Graphics"
 msgstr ""
 
 #: cmd/sengu-system/page_other.go
-msgid "Sengu, built on Hadron. An immutable desktop from the Kairos project."
+msgid "Sengu, built on Hadron, by Kairos. Linux for people who have other hobbies."
 msgstr ""
 
 #: cmd/sengu-system/page_other.go

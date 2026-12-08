@@ -194,6 +194,7 @@ var pages = []struct {
 	setup func(*testing.T, *UI)
 }{
 	{"1-welcome", false, func(*testing.T, *UI) {}},
+	{"1-welcome-software", false, func(_ *testing.T, u *UI) { u.software, u.vmImage = true, true }},
 	{"2-keyboard", false, toKeyboard},
 	{"3-account", false, toAccount},
 	{"4-disk", false, func(t *testing.T, u *UI) { toAccount(t, u); mustNext(t, u, pDisk) }},
