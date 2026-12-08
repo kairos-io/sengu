@@ -23,7 +23,7 @@ Click **Continue** to go to the next step. Click **Skip** to leave a step as it 
 |---|---|
 | **Language** | Choose the language of the system. It applies to every user of the computer. Only an administrator can change it. |
 | **Network** | Choose a Wi-Fi network and type its password. With a network cable, you are already online. You can continue without a network. |
-| **Appearance** | Choose the dark look (the default) or a light one. |
+| **Appearance** | Choose the dark look (the default) or a light one. The desktop changes as soon as you pick one, so you can compare them. **Continue** keeps your choice; **Skip** and **Go back** put the earlier look back. On sway, i3 and niri only apps change. |
 | **Layout**, **Workflow**, **Launcher** | On COSMIC only. **Layout** places the panel and the dock. **Workflow** and **Launcher** show how COSMIC works; they change nothing. |
 | **Accessibility** | Make the screen easier to read: a larger display scale, or larger text. |
 | **Apps** | Choose a browser and other apps to install from Flathub. This step needs a network. |

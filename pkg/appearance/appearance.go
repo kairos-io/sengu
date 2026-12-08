@@ -39,8 +39,7 @@ func SetColorScheme(r Runner, home string, d Desktop, dark bool) error {
 			return fmt.Errorf("gsettings: %w", err)
 		}
 	}
-	ini := filepath.Join(home, ".config", "gtk-3.0", "settings.ini")
-	return setIniKey(ini, "Settings", "gtk-application-prefer-dark-theme", fmt.Sprint(dark))
+	return setIniKey(gtkIni(home), "Settings", "gtk-application-prefer-dark-theme", fmt.Sprint(dark))
 }
 
 // ReadColorScheme is what is set now. Dark is the answer when nothing says

@@ -7,6 +7,7 @@ import "github.com/kairos-io/sengu/pkg/appearance"
 type (
 	Runner  = appearance.Runner
 	Process = appearance.Process
+	Saved   = appearance.Saved
 	Desktop = appearance.Desktop
 )
 
@@ -25,6 +26,7 @@ const (
 var (
 	ReadDesktop     = appearance.ReadDesktop
 	SetColorScheme  = appearance.SetColorScheme
+	SaveColorScheme = appearance.SaveColorScheme
 	ReadColorScheme = appearance.ReadColorScheme
 	DetachedCommand = appearance.DetachedCommand
 	gsettings       = appearance.Gsettings

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"sync"
 
 	"gioui.org/layout"
@@ -21,9 +23,10 @@ var lightNoteTiling = i18n.Mark("Apps use a light theme; the bar and menus stay 
 // lightNoteCosmic is its line on COSMIC, where the whole desktop turns light.
 var lightNoteCosmic = i18n.Mark("Light windows and panels")
 
-// appearancePage is dark or light. What is set now is read in the
-// background, and Continue writes the choice there too (gsettings can take a
-// moment), so the frame never waits.
+// appearancePage is dark or light. Picking one applies it at once, as a
+// preview: Continue keeps it, and leaving the page any other way puts back
+// what was set before. Reading and writing run in the background (gsettings
+// can take a moment), so the frame never waits.
 type appearancePage struct {
 	basePage
 	list widget.List
@@ -38,6 +41,30 @@ type appearancePage struct {
 	busy    bool   // Continue is writing
 	applied bool   // the write worked; Update goes on
 	err     string // the write failed
+
+	// tail is closed when the last background job has ended; the jobs run
+	// one at a time, in the order they were asked for. Only the UI's
+	// goroutine touches it.
+	tail chan struct{}
+	// saved is what was set before the preview, nil with no preview. Only
+	// the jobs touch it.
+	saved *Saved
+}
+
+// queue runs job after the ones queued before it.
+func (p *appearancePage) queue(job func()) {
+	before, done := p.tail, make(chan struct{})
+	p.tail = done
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		defer close(done)
+		if before != nil {
+			<-before
+		}
+		job()
+		p.invalidate()
+	}()
 }
 
 // start reads what is set now, once, in the background.
@@ -47,17 +74,14 @@ func (p *appearancePage) start() {
 	}
 	p.started = true
 	h := p.u.hooks
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.queue(func() {
 		dark := ReadColorScheme(h.Runner, h.Home, p.u.desktop)
 		p.mu.Lock()
 		if !p.picked {
 			p.dark = dark
 		}
 		p.mu.Unlock()
-		p.invalidate()
-	}()
+	})
 }
 
 func (p *appearancePage) wait() { p.wg.Wait() }
@@ -68,10 +92,57 @@ func (p *appearancePage) invalidate() {
 	}
 }
 
+// choose picks dark or light and shows it.
 func (p *appearancePage) choose(dark bool) {
+	h := p.u.hooks
 	p.mu.Lock()
-	p.dark, p.picked = dark, true
+	if p.busy {
+		p.mu.Unlock()
+		return
+	}
+	p.dark, p.picked, p.err = dark, true, ""
 	p.mu.Unlock()
+	if h.Runner == nil {
+		return
+	}
+	p.queue(func() {
+		if p.saved == nil {
+			s := SaveColorScheme(h.Runner, h.Home, p.u.desktop)
+			p.saved = &s
+		}
+		if err := SetColorScheme(h.Runner, h.Home, p.u.desktop, dark); err != nil {
+			p.mu.Lock()
+			p.err = i18n.Tf("Could not change the appearance: %v", err)
+			p.mu.Unlock()
+		}
+	})
+}
+
+// revert drops a preview that Continue did not keep.
+func (p *appearancePage) revert() {
+	h := p.u.hooks
+	if h.Runner == nil {
+		return
+	}
+	p.queue(func() {
+		if p.saved == nil {
+			return
+		}
+		if err := p.saved.Restore(h.Runner, h.Home, p.u.desktop); err != nil {
+			fmt.Fprintf(os.Stderr, "sengu-welcome: restoring the appearance: %v\n", err)
+		}
+		p.mu.Lock()
+		p.dark, p.picked, p.err = p.saved.Dark, false, ""
+		p.mu.Unlock()
+		p.saved = nil
+	})
+}
+
+// holding keeps Skip and Go back while Continue writes the choice.
+func (p *appearancePage) holding() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.busy || p.applied
 }
 
 func (p *appearancePage) Update(gtx layout.Context) {
@@ -109,20 +180,20 @@ func (p *appearancePage) Continue() {
 	p.busy, p.err = true, ""
 	dark := p.dark
 	p.mu.Unlock()
-	p.wg.Add(1)
-	go func() {
-		defer p.wg.Done()
+	p.queue(func() {
 		err := SetColorScheme(h.Runner, h.Home, p.u.desktop, dark)
+		if err == nil {
+			p.saved = nil
+		}
 		p.mu.Lock()
+		defer p.mu.Unlock()
 		p.busy = false
 		if err != nil {
 			p.err = i18n.Tf("Could not change the appearance: %v", err)
 		} else {
 			p.applied = true
 		}
-		p.mu.Unlock()
-		p.invalidate()
-	}()
+	})
 }
 
 func (p *appearancePage) Body(gtx layout.Context) layout.Dimensions {
