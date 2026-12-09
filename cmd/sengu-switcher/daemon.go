@@ -43,6 +43,20 @@ const (
 	restoreBackstop = 1500 * time.Millisecond
 )
 
+// focusWatchdog is how long a mapped switcher window may go without the
+// keyboard. sway gives no focus to a window that a fullscreen window
+// hides, so after Alt+Tab over a fullscreen video, game or browser the
+// window never gets the keyboard, the Alt release goes to the fullscreen
+// app, and without this the session would stay open, unseen, for good.
+// When it fires the daemon commits the selection, as if the window had got
+// the keyboard with Alt already up: the user pressed Alt+Tab to switch,
+// and on sway and i3 focusing a window leaves the fullscreen one. It is
+// well above the time a desktop takes to focus a mapped window, so a
+// normal session never sees it; on i3 it waits while the daemon holds or
+// is still taking its keyboard grab, which reads the keys wherever the
+// focus is.
+const focusWatchdog = 500 * time.Millisecond
+
 // pictureW is the widest picture asked of a capture: the card at 2x.
 const pictureW = 2 * cardW
 
@@ -59,7 +73,8 @@ const pictureW = 2 * cardW
 //   - the window's event loop (gioWindow.run) posts keys, focus changes,
 //     pointer picks, acks and its end; the daemon hands it a view, a
 //     snapshot of the session it draws without reading the session.
-//   - timers (the quick-tap tick, the wedge watchdog) post when they fire.
+//   - timers (the quick-tap tick, the wedge and focus watchdogs) post when
+//     they fire.
 //   - on i3, the keyboard grab's goroutine (grab.go) posts msgGrab,
 //     msgGrabKey and msgGrabLost; the loop starts and stops it.
 
@@ -107,6 +122,9 @@ const (
 	// msgRestore: the window of cancelled session sess is hidden; focus
 	// the window that had the focus when it began.
 	msgRestore
+	// msgFocusWatch: the focus watchdog of session sess, armed by the map
+	// seq, fired.
+	msgFocusWatch
 )
 
 type msg struct {
@@ -207,6 +225,14 @@ type daemon struct {
 	// hideSeq the hide command it waits to see done.
 	restoring uint64
 	hideSeq   uint64
+
+	// focusSeen says the live session's window got the keyboard;
+	// watchSeq names the focus watchdog that counts (the map that armed
+	// it); grabFailed says the session's keyboard grab could not be
+	// taken, so the window reads the keys.
+	focusSeen  bool
+	watchSeq   uint64
+	grabFailed bool
 }
 
 // excluded are the app IDs the switcher never lists: itself and the
@@ -425,9 +451,21 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		// Without the real modifier state the window cannot tell an
 		// Alt already released from one still held: it waits for the
 		// release.
+		if d.live() {
+			d.focusSeen = true
+		}
 		if d.live() && m.altKnown {
 			d.apply(d.sess.FocusIn(m.altDown, d.now()))
 		}
+	case msgFocusWatch:
+		if !d.live() || m.sess != d.sessGen || m.seq != d.watchSeq || d.focusSeen || !d.shown || !d.windowReadsKeys() {
+			return
+		}
+		// The window never got the keyboard (on sway: a fullscreen
+		// window hides it), so the Alt release went elsewhere. Commit,
+		// as for a focus-in with Alt up.
+		fmt.Fprintf(os.Stderr, "sengu-switcher: the panel did not get the keyboard in %v (behind a fullscreen window?): focusing the selection\n", focusWatchdog)
+		d.apply(d.sess.FocusIn(false, d.now()))
 	case msgFocusOut:
 		// Another window took the keyboard while the switcher was
 		// open: the Alt release will not come here, so cancel. Not
@@ -455,8 +493,10 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		}
 		if !m.grabbed {
 			// Another program holds the keyboard: the window reads the
-			// keys, as on the other desktops.
+			// keys, as on the other desktops, and needs the focus.
 			fmt.Fprintln(os.Stderr, "sengu-switcher: could not take the keyboard: the panel reads the keys")
+			d.grabFailed = true
+			d.watchFocus()
 			return
 		}
 		d.grabHeld = true
@@ -484,6 +524,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 	case msgGrabLost:
 		fmt.Fprintln(os.Stderr, "sengu-switcher: the keyboard grab's X connection is gone: the panel reads the keys")
 		d.grab, d.grabbing, d.grabHeld = nil, false, false
+		d.watchFocus()
 		return
 	case msgPicture:
 		// Drawn by settle, when the panel is up.
@@ -531,6 +572,7 @@ func (d *daemon) begin(kind switcher.BeginKind) {
 		return
 	}
 	d.before, d.picked, d.closed = switcher.Window{}, false, map[string]bool{}
+	d.focusSeen, d.watchSeq, d.grabFailed = false, 0, false
 	for _, a := range d.model.Apps() {
 		for _, w := range a.Windows {
 			if w.Focused && d.before.ID == "" {
@@ -641,6 +683,9 @@ func (d *daemon) view() view {
 // show maps the window (making it when there is none) with the panel or
 // the empty frame, and starts the watchdog on the map.
 func (d *daemon) show(visible bool) {
+	// A map, not a redraw of a mapped window: the window must get the
+	// keyboard again.
+	mapping := d.win == nil || !d.shown
 	if d.win == nil {
 		d.win = d.host.newWindow(d)
 		d.acked = 0
@@ -653,6 +698,29 @@ func (d *daemon) show(visible bool) {
 	seq, w := d.seq, d.win
 	w.post(winCmd{seq: seq, show: true, visible: visible, view: d.view()})
 	d.after(windowWedgeTimeout, func() { d.post(msg{kind: msgWedge, w: w, seq: seq}) })
+	if mapping {
+		d.focusSeen = false
+		d.watchFocus()
+	}
+}
+
+// windowReadsKeys reports whether the session's keys come through the
+// window, which then needs the focus: not while the daemon holds the i3
+// keyboard grab or is still trying to take it.
+func (d *daemon) windowReadsKeys() bool {
+	return d.grab == nil || !d.grabbing || d.grabFailed
+}
+
+// watchFocus arms the focus watchdog for the mapped window of the live
+// session, when the window reads the keys and has not had the keyboard
+// yet. A newer arming replaces it.
+func (d *daemon) watchFocus() {
+	if !d.live() || !d.shown || d.focusSeen || !d.windowReadsKeys() {
+		return
+	}
+	d.watchSeq = d.seq
+	gen, seq := d.sessGen, d.seq
+	d.after(focusWatchdog, func() { d.post(msg{kind: msgFocusWatch, sess: gen, seq: seq}) })
 }
 
 // redraw hands the window the session's new state.

@@ -360,3 +360,45 @@ func TestFocusOutWithoutGrabCancels(t *testing.T) {
 		t.Fatalf("focused %v", got)
 	}
 }
+
+// i3: the daemon's keyboard grab reads the keys wherever the focus is, so
+// a window that never gets the focus (behind a fullscreen window) does not
+// end the session while the grab is held or still being taken.
+func TestFocusWatchdogLeavesTheGrabAlone(t *testing.T) {
+	x := newFakeX()
+	r, _ := newGrabRig(t, x, grabPatience)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.tick(t)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	waitFor(t, "the grab", x.isHeld)
+	r.clk.add(focusWatchdog)
+	time.Sleep(30 * time.Millisecond)
+	if n := r.tm.fire(focusWatchdog); n != 0 {
+		t.Errorf("%d focus watchdogs armed while the grab reads the keys", n)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 || w.isDropped() {
+		t.Fatalf("the watchdog ended a grabbed session: focused %v, dropped %v", got, w.isDropped())
+	}
+	x.keys <- altRelease()
+	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	waitFor(t, "the keyboard given back", x.released)
+}
+
+// i3 without the grab (another program holds the keyboard): the window
+// reads the keys, so the watchdog, armed when the grab failed, commits a
+// session whose window never got the focus.
+func TestFocusWatchdogWithoutTheGrabCommits(t *testing.T) {
+	x := newFakeX()
+	x.busy = -1
+	r, _ := newGrabRig(t, x, 30*time.Millisecond)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.tick(t)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.visible })
+	fireFocusWatch(t, r)
+	waitFor(t, "the commit", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"t1"}) {
+		t.Fatalf("focused %v, want t1", got)
+	}
+	waitFor(t, "the window closed", w.isDropped)
+}

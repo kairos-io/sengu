@@ -1034,3 +1034,90 @@ func TestClickOnATileClosedSinceTheFrameFocusesNothing(t *testing.T) {
 		t.Fatal("the click on a gone tile ended the session")
 	}
 }
+
+// fireFocusWatch waits for the focus watchdog's timer and runs it.
+func fireFocusWatch(t *testing.T, r *rig) {
+	t.Helper()
+	waitFor(t, "the focus watchdog", func() bool { return r.tm.fire(focusWatchdog) > 0 })
+}
+
+// sway gives no keyboard to a window behind a fullscreen one: the window
+// maps, no focus-in ever comes, and the Alt release goes to the fullscreen
+// app. The watchdog commits the selection (the previous app, as a quick
+// tap), the window unmaps, and the next Alt+Tab opens a fresh session.
+func TestNoFocusCommitsAndTheNextAltTabStartsAfresh(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	// A second Alt+Tab while unseen: the selection moves to the third app.
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	cmdWhere(t, w, "the step", func(c winCmd) bool { return c.visible && c.view.sel == switcher.Selection{App: 2} })
+	r.clk.add(focusWatchdog)
+	fireFocusWatch(t, r)
+	waitFor(t, "the commit", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"n1"}) {
+		t.Fatalf("focused %v, want the selection n1", got)
+	}
+	hide := cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	if restoreQueued(r) {
+		t.Fatal("the commit queued a focus restore")
+	}
+	// The next Alt+Tab is a new session: mapped again with the empty
+	// frame on the previous app, and this time the window gets the
+	// keyboard, so its own watchdog does nothing.
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	c := cmdWhere(t, w, "the second session's map", func(c winCmd) bool { return c.seq > hide.seq && c.show })
+	if c.visible || c.view.sel != (switcher.Selection{App: 1}) {
+		t.Fatalf("second session: visible %v sel %+v", c.visible, c.view.sel)
+	}
+	r.d.post(msg{kind: msgFocusIn, w: w})
+	fireFocusWatch(t, r)
+	time.Sleep(30 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 1 {
+		t.Fatalf("focused %v after a watchdog of a focused window", got)
+	}
+	if last, _ := w.last(); !last.show {
+		t.Fatal("the focused session was ended by the watchdog")
+	}
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
+	waitFor(t, "the second commit", func() bool { return len(r.be.focusedIDs()) == 2 })
+}
+
+// A session that ended before its watchdog fires is not touched by it,
+// and a new session is not ended by the old session's watchdog.
+func TestFocusWatchdogOfAnOldSessionDoesNothing(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	hide := cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	cmdWhere(t, w, "the second map", func(c winCmd) bool { return c.seq > hide.seq && c.show })
+	// Only the first session's watchdog runs.
+	r.tm.mu.Lock()
+	var first func()
+	for i, x := range r.tm.ts {
+		if x.d == focusWatchdog {
+			first = x.f
+			r.tm.ts = append(r.tm.ts[:i:i], r.tm.ts[i+1:]...)
+			break
+		}
+	}
+	r.tm.mu.Unlock()
+	if first == nil {
+		t.Fatal("no focus watchdog was armed")
+	}
+	first()
+	time.Sleep(30 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v", got)
+	}
+	if last, _ := w.last(); !last.show {
+		t.Fatal("the old session's watchdog ended the new session")
+	}
+}
