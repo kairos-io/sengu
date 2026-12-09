@@ -364,7 +364,21 @@ func (u *UI) prev() {
 		b.goBack()
 		return
 	}
+	u.revertPreview()
 	u.flow.Back()
+}
+
+// previewer is a page that shows a choice before Continue keeps it.
+type previewer interface {
+	revert()
+	wait()
+}
+
+// revertPreview puts back what the current page only previewed.
+func (u *UI) revertPreview() {
+	if p, ok := u.pages[u.flow.Current()].(previewer); ok {
+		p.revert()
+	}
 }
 
 // backer is a page with its own Go back (the restore steps, which drop
@@ -421,6 +435,7 @@ func (u *UI) skipPage() {
 	if ap, ok := u.page().(*appsPage); ok && (ap.unavailable() || ap.checking()) && len(u.flow.Pages()) > 1 {
 		u.appsPending = true
 	}
+	u.revertPreview()
 	u.flow.Skip()
 	if u.flow.Done() {
 		u.finish(u.endStamp())
@@ -557,6 +572,7 @@ func (u *UI) askSkip() {
 func (u *UI) answerSkip(skip bool) {
 	u.confirming = false
 	if skip {
+		u.revertPreview()
 		u.finish(u.skipStamp())
 		return
 	}
@@ -579,6 +595,15 @@ func (u *UI) CloseRequested() (keep bool) {
 // most likely before it ever showed Welcome (no GPU context), writes no
 // stamp, so the next login tries again.
 func (u *UI) Destroyed(err error) {
+	// A preview does not outlive the window, and the process exits right
+	// after, so wait for it to be put back, also when Skip or Go back asked
+	// for that on a page already left.
+	u.revertPreview()
+	for _, p := range u.pages {
+		if p, ok := p.(previewer); ok {
+			p.wait()
+		}
+	}
 	if err == nil {
 		u.Closed()
 	}
