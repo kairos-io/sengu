@@ -710,3 +710,139 @@ func TestFocusTakesSnapshot(t *testing.T) {
 		t.Fatalf("snapshot asked for %v, want the 4 listed windows", asked)
 	}
 }
+
+// fireRestore waits for the daemon to schedule the focus restore and runs
+// it, as the timer would time.Millisecond after the window is hidden.
+func fireRestore(t *testing.T, r *rig) {
+	t.Helper()
+	waitFor(t, "the restore timer", func() bool { return r.tm.fire(restoreDelay) > 0 })
+}
+
+// Every way a session ends without a pick focuses the window that had the
+// focus when it began (f1), after the window is hidden: niri gives the
+// focus to another window when the switcher's unmaps.
+func TestCancelFocusesTheWindowFocusedBefore(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(r *rig, w *fakeWindow)
+	}{
+		{"Esc", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}}) }},
+		{"bus Hide", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgHide}) }},
+		{"window lost the keyboard", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgFocusOut, w: w}) }},
+		{"window gone", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgGone, w: w}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, newFakeBackend(threeWindows()...), false)
+			r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+			w := r.win(t, 0)
+			cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+			tc.end(r, w)
+			fireRestore(t, r)
+			waitFor(t, "the restoring focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+			if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"f1"}) {
+				t.Fatalf("focused %v, want [f1]", got)
+			}
+		})
+	}
+}
+
+// With the window kept, the restore comes after the hide command.
+func TestCancelRestoreWaitsForTheHide(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v before the restore timer", got)
+	}
+}
+
+// A pick does not restore: only the picked window is focused.
+func TestPickDoesNotRestore(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
+	waitFor(t, "the pick", func() bool { return len(r.be.focusedIDs()) == 1 })
+	r.tm.fire(restoreDelay)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"t1"}) {
+		t.Fatalf("focused %v, want [t1]", got)
+	}
+}
+
+// The window that was focused is closed with W in the session: nothing is
+// focused by the daemon, even when the desktop still lists it.
+func TestCancelAfterClosingTheFocusedWindowFocusesNothing(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginAppWindows})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	// AppWindows selects f2; move to f1, the window focused before.
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyLeft}})
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyW}})
+	waitFor(t, "the close", func() bool {
+		r.be.mu.Lock()
+		defer r.be.mu.Unlock()
+		return len(r.be.closed) == 1
+	})
+	r.be.mu.Lock()
+	closed := r.be.closed[0]
+	r.be.mu.Unlock()
+	if closed != "f1" {
+		t.Fatalf("closed %q, want f1", closed)
+	}
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	fireRestore(t, r)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v, want nothing", got)
+	}
+}
+
+// The window is gone from the desktop's list by the time the timer fires.
+func TestCancelRestoreSkipsAWindowThatIsGone(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	be.mu.Lock()
+	be.ws = be.ws[1:]
+	be.mu.Unlock()
+	be.events <- switcher.Event{Kind: switcher.EvClose}
+	waitFor(t, "the list read again", func() bool { return be.listCount() >= 3 })
+	fireRestore(t, r)
+	time.Sleep(50 * time.Millisecond)
+	if got := be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v, want nothing", got)
+	}
+}
+
+// A session that began meanwhile is not disturbed by the old one's restore.
+func TestCancelRestoreSkipsWhenANewSessionBegan(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "the second session's map", func() bool {
+		n := 0
+		for _, c := range w.commands() {
+			if c.show {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	r.tm.fire(restoreDelay)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v, want nothing", got)
+	}
+}

@@ -24,6 +24,12 @@ const backendTimeout = 2 * time.Second
 // daemon's loop: the panel's 100 ms budget allows no more.
 const listTimeout = 100 * time.Millisecond
 
+// restoreDelay is how long after a cancelled session's window is hidden the
+// daemon focuses the window that had the focus before it. The compositor
+// (niri) picks a window to focus when the switcher's window unmaps; a
+// call sent at once could come first and be overridden by that choice.
+const restoreDelay = 100 * time.Millisecond
+
 // pictureW is the widest picture asked of a capture: the card at 2x.
 const pictureW = 2 * cardW
 
@@ -82,6 +88,9 @@ const (
 	msgGrabKey
 	// msgGrabLost: the grab's X connection is gone.
 	msgGrabLost
+	// msgRestore: the window of cancelled session sess is hidden; focus
+	// the window that had the focus when it began.
+	msgRestore
 )
 
 type msg struct {
@@ -167,6 +176,14 @@ type daemon struct {
 	grab     *keyGrab
 	grabbing bool
 	grabHeld bool
+
+	// before is the window that had the focus when the live session
+	// began (ID "" when none); picked says the session focused a window of
+	// its own; closed holds the IDs the session closed (W, Q), so the
+	// daemon never focuses one that is on its way out.
+	before switcher.Window
+	picked bool
+	closed map[string]bool
 }
 
 // excluded are the app IDs the switcher never lists: itself and the
@@ -411,6 +428,9 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			}
 			d.apply(d.sess.Key(k, d.now()))
 		}
+	case msgRestore:
+		d.restore(m.sess)
+		return
 	case msgGrabLost:
 		fmt.Fprintln(os.Stderr, "sengu-switcher: the keyboard grab's X connection is gone: the panel reads the keys")
 		d.grab, d.grabbing, d.grabHeld = nil, false, false
@@ -442,6 +462,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			d.sess = nil
 			d.visible = false
 			d.stopGrab()
+			d.scheduleRestore()
 		}
 		d.snaps.PanelHidden()
 		d.prewarm()
@@ -458,6 +479,14 @@ func (d *daemon) begin(kind switcher.BeginKind) {
 		// Nothing to switch to: no window is mapped, so none can be
 		// left holding the keyboard.
 		return
+	}
+	d.before, d.picked, d.closed = switcher.Window{}, false, map[string]bool{}
+	for _, a := range d.model.Apps() {
+		for _, w := range a.Windows {
+			if w.Focused && d.before.ID == "" {
+				d.before = w
+			}
+		}
 	}
 	d.sess = d.model.Begin(kind, d.now())
 	d.sessGen++
@@ -483,10 +512,12 @@ func (d *daemon) apply(acts []switcher.Action) {
 			d.show(true)
 		case switcher.ActFocus:
 			if w, ok := d.find(a.WindowID); ok {
+				d.picked = true
 				d.backend(func(ctx context.Context) error { return d.be.Focus(ctx, w) })
 			}
 		case switcher.ActClose:
 			id := a.WindowID
+			d.closed[id] = true
 			d.backend(func(ctx context.Context) error { return d.be.Close(ctx, id) })
 		case switcher.ActQuit:
 			for _, app := range d.model.Apps() {
@@ -495,6 +526,7 @@ func (d *daemon) apply(acts []switcher.Action) {
 				}
 				for _, w := range app.Windows {
 					id := w.ID
+					d.closed[id] = true
 					d.backend(func(ctx context.Context) error { return d.be.Close(ctx, id) })
 				}
 			}
@@ -586,6 +618,7 @@ func (d *daemon) end() {
 	d.visible = false
 	d.snaps.PanelHidden()
 	d.stopGrab()
+	d.scheduleRestore()
 	if d.win == nil || !d.shown {
 		d.shown = false
 		return
@@ -598,6 +631,33 @@ func (d *daemon) end() {
 	}
 	d.win.drop()
 	d.win = nil
+}
+
+// scheduleRestore is the one helper every cancel path goes through (Esc,
+// the bus's Hide, the window losing the keyboard or being closed by the
+// compositor, the window's death, a session left with nothing to focus).
+// A session that focused a window does not restore. Otherwise, once the
+// window is hidden, the window focused when the session began gets the
+// focus again: niri, unlike sway, gives it to another window when the
+// switcher's unmaps. It runs after the window's hide, so it is a timer.
+func (d *daemon) scheduleRestore() {
+	if d.picked || d.before.ID == "" {
+		return
+	}
+	gen := d.sessGen
+	d.after(restoreDelay, func() { d.post(msg{kind: msgRestore, sess: gen}) })
+}
+
+// restore focuses the window that had the focus before session gen,
+// unless a newer session began, or the window is gone or being closed
+// (W or Q in the session): then nothing is focused.
+func (d *daemon) restore(gen uint64) {
+	if gen != d.sessGen || d.live() || d.closed[d.before.ID] {
+		return
+	}
+	if w, ok := d.find(d.before.ID); ok {
+		d.backend(func(ctx context.Context) error { return d.be.Focus(ctx, w) })
+	}
 }
 
 // stopGrab gives the keyboard back, if a session took it. Every end of a
