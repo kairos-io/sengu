@@ -272,3 +272,89 @@ func TestAppWindowsOnOneWindowAppStaysOnIt(t *testing.T) {
 		t.Fatalf("selection = %+v", sel)
 	}
 }
+
+func TestRepeatedPairsStepOncePerPair(t *testing.T) {
+	m := NewModel(nil)
+	m.SetWindows([]Window{win("a", "a"), win("b", "b"), win("c", "c"), win("d", "d"), win("e", "e"), win("f", "f")})
+	s := m.Begin(BeginNext, at(0)) // app 1
+	// Both paths live, key repeat every 40 ms: bus, then key 5 ms later.
+	for i := 1; i <= 4; i++ {
+		s.Bus(BeginNext, at(i*40))
+		s.Key(press(KeyTab), at(i*40+5))
+		if sel := s.Selection(); sel.App != 1+i {
+			t.Fatalf("pair %d: %+v", i, sel)
+		}
+	}
+	// Key first, bus second, same rate.
+	for i := 5; i <= 6; i++ {
+		s.Key(press(KeyTab), at(i*40))
+		s.Bus(BeginNext, at(i*40+5))
+	}
+	if sel := s.Selection(); sel.App != (1+6)%6 {
+		t.Fatalf("key-first pairs: %+v", sel)
+	}
+}
+
+func TestRepeatOnOneSourceStepsEveryTime(t *testing.T) {
+	m := NewModel(nil)
+	m.SetWindows([]Window{win("a", "a"), win("b", "b"), win("c", "c"), win("d", "d"), win("e", "e"), win("f", "f"), win("g", "g")})
+	s := m.Begin(BeginNext, at(0))
+	for i := 1; i <= 4; i++ {
+		s.Bus(BeginNext, at(i*40))
+	}
+	if sel := s.Selection(); sel.App != 5 {
+		t.Fatalf("bus only: %+v", sel)
+	}
+	s = m.Begin(BeginNext, at(1000))
+	for i := 1; i <= 4; i++ {
+		s.Key(press(KeyTab), at(1020+i*40))
+	}
+	if sel := s.Selection(); sel.App != 5 {
+		t.Fatalf("key only: %+v", sel)
+	}
+}
+
+func TestEmptiedWhileMappedCancels(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginNext, at(0))
+	s.Tick(at(120))
+	m.SetWindows(nil)
+	got := s.Key(release(KeyAlt), at(300))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActCancel}}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := s.Key(press(KeyEsc), at(400)); len(got) != 0 {
+		t.Fatalf("after done: %v", got)
+	}
+}
+
+func TestEmptiedBeforeMapIsSilent(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginNext, at(0))
+	m.SetWindows(nil)
+	if got := s.Key(release(KeyAlt), at(50)); len(got) != 0 {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestEscAfterEmptyingWhileMapped(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginNext, at(0))
+	s.Tick(at(120))
+	m.SetWindows(nil)
+	got := s.Key(press(KeyEsc), at(300))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActCancel}}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestFocusInAfterEmptyingWhileMappedCancels(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginNext, at(0))
+	s.Tick(at(120))
+	m.SetWindows(nil)
+	got := s.FocusIn(false, at(300))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActCancel}}) {
+		t.Fatalf("got %v", got)
+	}
+}

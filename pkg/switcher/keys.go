@@ -95,8 +95,23 @@ type Session struct {
 	app   int
 	win   int
 
-	lastBus map[BeginKind]time.Time
-	lastKey map[BeginKind]time.Time
+	// pending is the last step per kind, until its twin from the other
+	// source consumes it.
+	pending map[BeginKind]pendingStep
+}
+
+// source is where a Tab-like event came from.
+type source int
+
+const (
+	fromBus source = iota
+	fromKey
+)
+
+type pendingStep struct {
+	src source
+	at  time.Time
+	set bool
 }
 
 // Begin opens a session. With no windows it returns a session that never
@@ -105,8 +120,7 @@ func (m *Model) Begin(kind BeginKind, now time.Time) *Session {
 	s := &Session{
 		m:       m,
 		started: now,
-		lastBus: map[BeginKind]time.Time{kind: now},
-		lastKey: map[BeginKind]time.Time{},
+		pending: map[BeginKind]pendingStep{kind: {src: fromBus, at: now, set: true}},
 	}
 	apps := m.Apps()
 	if len(apps) == 0 {
@@ -190,9 +204,18 @@ func (s *Session) Selection() Selection {
 // live reports whether the session can still act.
 func (s *Session) live() bool { return !s.done && !s.empty }
 
-// recent reports whether t is a time within the dedupe window before now.
-func recent(t, now time.Time) bool {
-	return !t.IsZero() && now.Sub(t) >= 0 && now.Sub(t) < dedupe
+// pair decides whether an event is the twin of a pending event from the
+// other source. A twin consumes the pending event and does not step.
+// Otherwise the event steps and becomes the pending one. Pairing instead of
+// a time window keeps key repeat intact: each repeat has its own twin.
+func (s *Session) pair(kind BeginKind, src source, now time.Time) (step bool) {
+	p := s.pending[kind]
+	if p.set && p.src != src && now.Sub(p.at) >= 0 && now.Sub(p.at) < dedupe {
+		s.pending[kind] = pendingStep{}
+		return false
+	}
+	s.pending[kind] = pendingStep{src: src, at: now, set: true}
+	return true
 }
 
 // Bus handles a step the desktop's key binding sent over D-Bus.
@@ -200,12 +223,9 @@ func (s *Session) Bus(kind BeginKind, now time.Time) []Action {
 	if !s.live() {
 		return nil
 	}
-	dup := recent(s.lastKey[kind], now)
-	s.lastBus[kind] = now
-	if dup {
-		return nil
+	if s.pair(kind, fromBus, now) {
+		s.step(kind)
 	}
-	s.step(kind)
 	return nil
 }
 
@@ -222,7 +242,7 @@ func (s *Session) Tick(now time.Time) []Action {
 // FocusIn is called when the panel gets keyboard focus. If Alt was already
 // released by then, the selection is committed.
 func (s *Session) FocusIn(altDown bool, now time.Time) []Action {
-	if !s.live() || altDown {
+	if s.done || altDown {
 		return nil
 	}
 	return s.commit()
@@ -230,7 +250,17 @@ func (s *Session) FocusIn(altDown bool, now time.Time) []Action {
 
 // Key handles one key event from the panel.
 func (s *Session) Key(k Key, now time.Time) []Action {
-	if !s.live() {
+	if s.done {
+		return nil
+	}
+	if !s.empty {
+		s.refresh()
+	}
+	if s.empty {
+		// Nothing left to act on, but a mapped panel still needs a hide.
+		if (k.Code == KeyAlt && k.Release) || (k.Code == KeyEsc && !k.Release) {
+			return s.finish()
+		}
 		return nil
 	}
 	if k.Release {
@@ -270,11 +300,19 @@ func (s *Session) Key(k Key, now time.Time) []Action {
 	return nil
 }
 
+// finish ends a session that has nothing to focus. A mapped panel is told
+// to hide with ActCancel.
+func (s *Session) finish() []Action {
+	s.done = true
+	if s.mapped {
+		return []Action{{Kind: ActCancel}}
+	}
+	return nil
+}
+
 // keyStep is a Tab-like key; it is skipped when the bus sent the same press.
 func (s *Session) keyStep(kind BeginKind, now time.Time) []Action {
-	dup := recent(s.lastBus[kind], now)
-	s.lastKey[kind] = now
-	if !dup {
+	if s.pair(kind, fromKey, now) {
 		s.step(kind)
 	}
 	return nil
@@ -337,11 +375,11 @@ func (s *Session) move(d int) {
 // commit ends the session by focusing the selected window. On the app row
 // that is the app's most recent window.
 func (s *Session) commit() []Action {
-	s.done = true
 	apps := s.refresh()
 	if apps == nil {
-		return nil
+		return s.finish()
 	}
+	s.done = true
 	w := apps[s.app].Windows[0]
 	if s.inWin {
 		w = apps[s.app].Windows[s.win]
