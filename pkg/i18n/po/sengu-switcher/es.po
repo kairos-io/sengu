@@ -1,0 +1,48 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: sengu sengu-switcher\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: cmd/sengu-switcher/ui.go
+#, go-format
+msgid "%d window"
+msgid_plural "%d windows"
+msgstr[0] "%d ventana"
+msgstr[1] "%d ventanas"
+
+#: cmd/sengu-switcher/ui.go
+msgid "Hidden"
+msgstr "Oculta"
+
+#: cmd/sengu-switcher/ui.go
+#, go-format
+msgid "Workspace %s"
+msgstr "Espacio de trabajo %s"
+
+#: cmd/sengu-switcher/ui.go
+msgid "app"
+msgstr "aplicación"
+
+#: cmd/sengu-switcher/ui.go
+msgid "or"
+msgstr "o"
+
+#: cmd/sengu-switcher/ui.go
+msgid "windows"
+msgstr "ventanas"
+
+#: cmd/sengu-switcher/ui.go
+msgid "window"
+msgstr "ventana"
+
+#: cmd/sengu-switcher/ui.go
+msgid "close"
+msgstr "cerrar"
+
+#: cmd/sengu-switcher/ui.go
+msgid "quit app"
+msgstr "salir de la aplicación"

@@ -358,3 +358,59 @@ func TestFocusInAfterEmptyingWhileMappedCancels(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// The pointer: hovering a tile or card moves the selection there, a click
+// focuses it at once, and Done says when the session is over.
+func TestSelectAndPick(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Select(Selection{App: 2})
+	if sel := s.Selection(); sel != (Selection{App: 2}) {
+		t.Fatalf("after hover on c: %+v", sel)
+	}
+	s.Select(Selection{App: 0, Window: 1, InWindows: true})
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 1, InWindows: true}) {
+		t.Fatalf("after hover on a2: %+v", sel)
+	}
+	// Out of range: ignored.
+	s.Select(Selection{App: 7})
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 1, InWindows: true}) {
+		t.Fatalf("after a bad hover: %+v", sel)
+	}
+	if s.Done() {
+		t.Fatal("done before a pick")
+	}
+	if got := s.Pick(Selection{App: 1}); !reflect.DeepEqual(got, focus("b1", "b")) {
+		t.Fatalf("pick b = %v", got)
+	}
+	if !s.Done() {
+		t.Fatal("not done after a pick")
+	}
+	if got := s.Key(release(KeyAlt), at(300)); len(got) != 0 {
+		t.Fatalf("Alt after a pick = %v", got)
+	}
+}
+
+func TestPickWindow(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	if got := s.Pick(Selection{App: 0, Window: 1, InWindows: true}); !reflect.DeepEqual(got, focus("a2", "a")) {
+		t.Fatalf("pick a2 = %v", got)
+	}
+}
+
+func TestEmptySessionIsDoneAfterAlt(t *testing.T) {
+	s := NewModel(nil).Begin(BeginNext, at(0))
+	if s.Done() {
+		t.Fatal("done at once")
+	}
+	s.Key(release(KeyAlt), at(50))
+	if !s.Done() {
+		t.Fatal("not done after Alt")
+	}
+}
+
+func TestPickOfAGoneTileDoesNothing(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	if got := s.Pick(Selection{App: 9}); len(got) != 0 || s.Done() {
+		t.Fatalf("pick of nothing = %v, done %v", got, s.Done())
+	}
+}

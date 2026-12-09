@@ -386,3 +386,37 @@ func (s *Session) commit() []Action {
 	}
 	return []Action{{Kind: ActFocus, WindowID: w.ID, AppID: w.AppID}}
 }
+
+// Done reports whether the session is over: focused, cancelled, or ended
+// with nothing to focus. The daemon hides the panel then.
+func (s *Session) Done() bool { return s.done }
+
+// Select moves the selection to sel, as the pointer over a tile or a card
+// does. A selection that is not on the live model is ignored (false).
+func (s *Session) Select(sel Selection) bool {
+	if !s.live() {
+		return false
+	}
+	apps := s.refresh()
+	if apps == nil || sel.App < 0 || sel.App >= len(apps) {
+		return false
+	}
+	if sel.InWindows && (sel.Window < 0 || sel.Window >= len(apps[sel.App].Windows)) {
+		return false
+	}
+	s.app, s.inWin, s.win = sel.App, sel.InWindows, 0
+	if sel.InWindows {
+		s.win = sel.Window
+	}
+	s.pin(apps)
+	return true
+}
+
+// Pick is a click: it selects sel and focuses it at once. A click on a
+// tile that is gone does nothing.
+func (s *Session) Pick(sel Selection) []Action {
+	if !s.Select(sel) {
+		return nil
+	}
+	return s.commit()
+}

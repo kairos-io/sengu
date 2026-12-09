@@ -210,6 +210,21 @@ jobs:
           test -z "$(gofmt -l cmd/sengu-launcher)"
           go vet -tags nox11,novulkan ./cmd/sengu-launcher/... && go test -race -tags nox11,novulkan ./cmd/sengu-launcher/...
 
+      # Sengu switcher (Alt+Tab): the daemon's sessions against a fake
+      # desktop and fake windows (quick tap, focus-in, captures, the
+      # wedged-window watchdog, the pointer), the bus name on a private
+      # dbus-daemon, and the panel's screenshots
+      # (cmd/sengu-switcher/testdata/switcher-*.png); stock Gio, so the
+      # square-window build of surface_stock.go.
+      - name: switcher tests
+        env:
+          CGO_ENABLED: "1"
+          EGL_PLATFORM: surfaceless
+          SENGU_GUI_REQUIRE_SCREENSHOTS: "1"
+        run: |
+          test -z "$(gofmt -l cmd/sengu-switcher)"
+          go vet -tags nox11,novulkan ./cmd/sengu-switcher/... && go test -race -tags nox11,novulkan ./cmd/sengu-switcher/...
+
       # The Updates page's automatic update screenshots
       # (cmd/sengu-system/testdata/updates-auto-*.png), on the same Mesa
       # as the install-gui tests: fail, not skip, without a GPU context.

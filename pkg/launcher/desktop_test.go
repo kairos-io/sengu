@@ -206,3 +206,37 @@ func TestTerminalEntryIsMarked(t *testing.T) {
 		t.Fatalf("terminal flags: htop %v, gui %v", m["app:htop.desktop"].Run.Terminal, m["app:gui.desktop"].Run.Terminal)
 	}
 }
+
+// MatchApp finds the desktop entry of a window's app ID: the entry's own
+// ID, its StartupWMClass, or the last part of a reverse-DNS ID.
+func TestMatchApp(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("[Desktop Entry]\nType=Application\nExec=x\n"+body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("org.mozilla.firefox.desktop", "Name=Firefox\nIcon=firefox\n")
+	write("code.desktop", "Name=Code\nIcon=vscode\nStartupWMClass=Code-OSS\n")
+	write("foot.desktop", "Name=Foot\nIcon=foot\n")
+	write("org.gnome.Nautilus.desktop", "Name=Files\nIcon=org.gnome.Nautilus\n")
+	apps := load(t, "sway", "", dir)
+	for _, c := range []struct{ id, want string }{
+		{"org.mozilla.firefox", "Firefox"},
+		{"firefox", "Firefox"},
+		{"code-oss", "Code"},
+		{"foot", "Foot"},
+		{"org.gnome.Nautilus", "Files"},
+		{"Nautilus", "Files"},
+		{"nothing", ""},
+	} {
+		r, ok := MatchApp(apps, c.id)
+		if r.Title != c.want || ok != (c.want != "") {
+			t.Errorf("MatchApp(%q) = %q %v, want %q", c.id, r.Title, ok, c.want)
+		}
+	}
+	if r, _ := MatchApp(apps, "code-oss"); r.WMClass != "Code-OSS" {
+		t.Errorf("WMClass %q", r.WMClass)
+	}
+}

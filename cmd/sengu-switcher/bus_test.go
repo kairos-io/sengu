@@ -1,0 +1,586 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"image"
+	"image/color"
+	"os/exec"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+
+	"github.com/kairos-io/sengu/pkg/switcher"
+)
+
+// fakeBackend is a desktop with a fixed window list.
+type fakeBackend struct {
+	mu      sync.Mutex
+	ws      []switcher.Window
+	events  chan switcher.Event
+	focused []string
+	closed  []string
+	lists   int
+	// pictures, when set, is what Capture returns; otherwise Capture
+	// returns a closed channel, as every backend does today.
+	pictures chan switcher.Picture
+	captured [][]string
+}
+
+func newFakeBackend(ws ...switcher.Window) *fakeBackend {
+	return &fakeBackend{ws: ws, events: make(chan switcher.Event, 8)}
+}
+
+func (b *fakeBackend) Windows(ctx context.Context) ([]switcher.Window, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lists++
+	return append([]switcher.Window(nil), b.ws...), nil
+}
+
+func (b *fakeBackend) Events(ctx context.Context) (<-chan switcher.Event, error) {
+	return b.events, nil
+}
+
+func (b *fakeBackend) Focus(ctx context.Context, w switcher.Window) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.focused = append(b.focused, w.ID)
+	return nil
+}
+
+func (b *fakeBackend) Close(ctx context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = append(b.closed, id)
+	return nil
+}
+
+func (b *fakeBackend) Capture(ctx context.Context, ids []string, maxW int) <-chan switcher.Picture {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.captured = append(b.captured, ids)
+	if b.pictures != nil {
+		return b.pictures
+	}
+	ch := make(chan switcher.Picture)
+	close(ch)
+	return ch
+}
+
+func (b *fakeBackend) focusedIDs() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.focused...)
+}
+
+func (b *fakeBackend) listCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.lists
+}
+
+// fakeWindow records the commands it gets. A wedged one never acks.
+type fakeWindow struct {
+	d       *daemon
+	mu      sync.Mutex
+	cmds    []winCmd
+	wedged  bool
+	dropped bool
+}
+
+func (w *fakeWindow) post(c winCmd) {
+	w.mu.Lock()
+	w.cmds = append(w.cmds, c)
+	wedged := w.wedged
+	w.mu.Unlock()
+	if !wedged {
+		go w.d.post(msg{kind: msgAck, w: w, seq: c.seq})
+	}
+}
+
+func (w *fakeWindow) drop() {
+	w.mu.Lock()
+	w.dropped = true
+	w.mu.Unlock()
+}
+
+func (w *fakeWindow) commands() []winCmd {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]winCmd(nil), w.cmds...)
+}
+
+func (w *fakeWindow) last() (winCmd, bool) {
+	cs := w.commands()
+	if len(cs) == 0 {
+		return winCmd{}, false
+	}
+	return cs[len(cs)-1], true
+}
+
+func (w *fakeWindow) isDropped() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.dropped
+}
+
+// fakeHost makes fake windows; the first wedged ones never ack.
+type fakeHost struct {
+	mu     sync.Mutex
+	wins   []*fakeWindow
+	wedged int
+}
+
+func (h *fakeHost) newWindow(d *daemon) window {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := &fakeWindow{d: d, wedged: len(h.wins) < h.wedged}
+	h.wins = append(h.wins, w)
+	return w
+}
+
+func (h *fakeHost) windows() []*fakeWindow {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]*fakeWindow(nil), h.wins...)
+}
+
+// fakeClock is a clock the test moves by hand.
+type fakeClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *fakeClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.t
+}
+
+func (c *fakeClock) add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// timers keeps the daemon's timers until the test fires them.
+type timers struct {
+	mu sync.Mutex
+	ts []timer
+}
+
+type timer struct {
+	d time.Duration
+	f func()
+}
+
+func (t *timers) after(d time.Duration, f func()) {
+	t.mu.Lock()
+	t.ts = append(t.ts, timer{d, f})
+	t.mu.Unlock()
+}
+
+// fire runs the pending timers of duration d.
+func (t *timers) fire(d time.Duration) int {
+	t.mu.Lock()
+	var run []func()
+	keep := t.ts[:0]
+	for _, x := range t.ts {
+		if x.d == d {
+			run = append(run, x.f)
+		} else {
+			keep = append(keep, x)
+		}
+	}
+	t.ts = keep
+	t.mu.Unlock()
+	for _, f := range run {
+		f()
+	}
+	return len(run)
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func tw(id, app, ws, out string) switcher.Window {
+	return switcher.Window{ID: id, AppID: app, Title: id, Workspace: ws, Output: out}
+}
+
+// threeWindows: firefox focused, then foot, then files.
+func threeWindows() []switcher.Window {
+	ff := tw("f1", "firefox", "1", "DP-1")
+	ff.Focused = true
+	return []switcher.Window{ff, tw("f2", "firefox", "2", "DP-1"), tw("t1", "foot", "1", "DP-1"), tw("n1", "org.gnome.Nautilus", "3", "DP-1")}
+}
+
+type rig struct {
+	d   *daemon
+	be  *fakeBackend
+	h   *fakeHost
+	tm  *timers
+	clk *fakeClock
+}
+
+// newRig runs a daemon over be with fake windows and a fake clock: the
+// Wayland build's behaviour (early map, kept window) unless stock.
+func newRig(t *testing.T, be *fakeBackend, stock bool) *rig {
+	t.Helper()
+	r := &rig{be: be, h: &fakeHost{}, tm: &timers{}, clk: &fakeClock{t: time.Unix(1000, 0)}}
+	r.d = newDaemon(be, r.h)
+	r.d.now = r.clk.now
+	r.d.after = r.tm.after
+	r.d.earlyMap, r.d.keep = !stock, !stock
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go r.d.run(ctx)
+	return r
+}
+
+// win is the n-th window made, once it exists.
+func (r *rig) win(t *testing.T, n int) *fakeWindow {
+	t.Helper()
+	waitFor(t, "window", func() bool { return len(r.h.windows()) > n })
+	return r.h.windows()[n]
+}
+
+// cmdWhere waits for a command of w that matches ok.
+func cmdWhere(t *testing.T, w *fakeWindow, what string, ok func(winCmd) bool) winCmd {
+	t.Helper()
+	var got winCmd
+	waitFor(t, what, func() bool {
+		for _, c := range w.commands() {
+			if ok(c) {
+				got = c
+				return true
+			}
+		}
+		return false
+	})
+	return got
+}
+
+func anyVisible(w *fakeWindow) bool {
+	for _, c := range w.commands() {
+		if c.show && c.visible {
+			return true
+		}
+	}
+	return false
+}
+
+// privateBus starts a dbus-daemon of its own and returns its address.
+func privateBus(t *testing.T) string {
+	t.Helper()
+	bin, err := exec.LookPath("dbus-daemon")
+	if err != nil {
+		t.Skip("dbus-daemon not installed")
+	}
+	cmd := exec.Command(bin, "--session", "--nofork", "--print-address")
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	addr, err := bufio.NewReader(out).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(addr)
+}
+
+func dial(t *testing.T, addr string) *dbus.Conn {
+	t.Helper()
+	c, err := dbus.Connect(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	return c
+}
+
+// Next on the bus begins a session on the previous app and maps the
+// window at once with the empty frame, which takes the keyboard.
+func TestBusNextBeginsSession(t *testing.T) {
+	addr := privateBus(t)
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	owner := dial(t, addr)
+	if err := export(owner, r.d); err != nil {
+		t.Fatal(err)
+	}
+	if owned, err := claim(owner); err != nil || !owned {
+		t.Fatalf("claim: %v %v", owned, err)
+	}
+	caller := dial(t, addr)
+	call := caller.Object(busName, busPath).CallWithContext(context.Background(), busIface+".Next", dbus.FlagNoAutoStart)
+	if call.Err != nil {
+		t.Fatal(call.Err)
+	}
+	w := r.win(t, 0)
+	c := cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	if c.visible {
+		t.Fatal("the first map drew the panel; want the empty frame")
+	}
+	if c.view.sel != (switcher.Selection{App: 1}) || len(c.view.apps) != 3 || c.view.apps[1].ID != "foot" {
+		t.Fatalf("view: sel %+v, apps %v", c.view.sel, appIDs(c.view.apps))
+	}
+	// A second owner is refused the name.
+	other := dial(t, addr)
+	if owned, err := claim(other); err != nil || owned {
+		t.Fatalf("second claim: %v %v", owned, err)
+	}
+	// Hide cancels: nothing is focused and the window unmaps.
+	if err := caller.Object(busName, busPath).Call(busIface+".Hide", dbus.FlagNoAutoStart).Err; err != nil {
+		t.Fatal(err)
+	}
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("Hide focused %v", got)
+	}
+}
+
+func appIDs(apps []switcher.App) []string {
+	var out []string
+	for _, a := range apps {
+		out = append(out, a.ID)
+	}
+	return out
+}
+
+// Alt released at 80 ms: the previous app is focused and the panel was
+// never drawn, not even when the tick comes late.
+func TestQuickTapNeverMapsVisible(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.clk.add(80 * time.Millisecond)
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
+	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"t1"}) {
+		t.Fatalf("focused %v, want the previous app's window t1", got)
+	}
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	r.clk.add(40 * time.Millisecond)
+	r.tm.fire(switcher.QuickTap)
+	time.Sleep(20 * time.Millisecond)
+	if anyVisible(w) {
+		t.Fatalf("the panel was drawn: %+v", w.commands())
+	}
+	if c, _ := w.last(); c.show {
+		t.Fatal("the window is mapped after the session")
+	}
+}
+
+// The window gets the keyboard after Alt is already up: the selection is
+// committed. An unknown modifier state commits nothing.
+func TestFocusInWithAltUpCommits(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgFocusIn})
+	r.d.post(msg{kind: msgFocusIn, altKnown: true, altDown: true})
+	time.Sleep(20 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v with Alt down or unknown", got)
+	}
+	r.d.post(msg{kind: msgFocusIn, altKnown: true})
+	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); got[0] != "t1" {
+		t.Fatalf("focused %v", got)
+	}
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+}
+
+// The panel maps with the icon; a picture that lands later replaces it in
+// the next frame.
+func TestCaptureLandsAfterMap(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	be.pictures = make(chan switcher.Picture, 1)
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	c := cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	if len(c.view.pics) != 0 {
+		t.Fatalf("pictures before any capture: %v", c.view.pics)
+	}
+	be.mu.Lock()
+	asked := be.captured
+	be.mu.Unlock()
+	if len(asked) != 1 || len(asked[0]) != 4 {
+		t.Fatalf("capture asked for %v, want the 4 windows", asked)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
+	img.Set(0, 0, color.RGBA{R: 255, A: 255})
+	be.pictures <- switcher.Picture{WindowID: "t1", Img: img, At: r.clk.now()}
+	c = cmdWhere(t, w, "a frame with the picture", func(c winCmd) bool { return c.show && c.view.pics["t1"] != nil })
+	if c.view.pics["t1"] != image.Image(img) || !c.visible {
+		t.Fatalf("frame %+v", c)
+	}
+	// It stays for the next session, and goes with its window.
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	n := len(w.commands())
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "second session", func() bool { return len(w.commands()) > n })
+	if c, _ := w.last(); c.view.pics["t1"] == nil {
+		t.Fatal("the snapshot was not kept for the next session")
+	}
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	be.mu.Lock()
+	be.ws = be.ws[:2]
+	be.mu.Unlock()
+	be.events <- switcher.Event{Kind: switcher.EvClose, Window: switcher.Window{ID: "t1"}}
+	waitFor(t, "relist", func() bool { return be.listCount() >= 4 })
+	n = len(w.commands())
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "third session", func() bool { return len(w.commands()) > n })
+	if c, _ := w.last(); len(c.view.pics) != 0 {
+		t.Fatalf("a closed window's picture is kept: %v", c.view.pics)
+	}
+}
+
+// A window whose loop does not take the map within windowWedgeTimeout is
+// dropped and a new one gets the map.
+func TestShowNotHandledRestartsWindow(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.h.wedged = 1
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	first := r.win(t, 0)
+	cmdWhere(t, first, "the first map", func(c winCmd) bool { return c.show })
+	waitFor(t, "the watchdog", func() bool { return r.tm.fire(windowWedgeTimeout) > 0 })
+	second := r.win(t, 1)
+	if !first.isDropped() {
+		t.Fatal("the wedged window was not dropped")
+	}
+	cmdWhere(t, second, "the map on the new window", func(c winCmd) bool { return c.show })
+	// The new window acks: its watchdog changes nothing.
+	time.Sleep(20 * time.Millisecond)
+	r.tm.fire(windowWedgeTimeout)
+	time.Sleep(20 * time.Millisecond)
+	if n := len(r.h.windows()); n != 2 || second.isDropped() {
+		t.Fatalf("%d windows, second dropped %v", n, second.isDropped())
+	}
+}
+
+// The pointer over a tile or card moves the selection; a click focuses at
+// once.
+func TestHoverSelectsClickFocuses(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	// Not drawn yet: the pointer does nothing.
+	r.d.post(msg{kind: msgHover, sel: switcher.Selection{App: 2}})
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	c := cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	if c.view.sel != (switcher.Selection{App: 1}) {
+		t.Fatalf("a hover before the panel moved the selection: %+v", c.view.sel)
+	}
+	r.d.post(msg{kind: msgHover, sel: switcher.Selection{App: 2}})
+	cmdWhere(t, w, "hover", func(c winCmd) bool { return c.visible && c.view.sel == switcher.Selection{App: 2} })
+	r.d.post(msg{kind: msgClick, sel: switcher.Selection{App: 0, Window: 1, InWindows: true}})
+	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); got[0] != "f2" {
+		t.Fatalf("focused %v, want f2", got)
+	}
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+}
+
+// Two outputs, the focused window on the second: the panel goes there.
+func TestPanelOnFocusedOutput(t *testing.T) {
+	a := tw("a1", "foot", "1", "DP-1")
+	b := tw("b1", "firefox", "5", "HDMI-A-1")
+	b.Focused = true
+	r := newRig(t, newFakeBackend(a, b), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	c := cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	if c.view.output != "HDMI-A-1" {
+		t.Fatalf("output %q, want HDMI-A-1", c.view.output)
+	}
+}
+
+// The stock build (i3) cannot map a clear window: it makes the window at
+// the panel's first frame and closes it at the end.
+func TestStockBuildMapsAtTick(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), true)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "the tick timer", func() bool {
+		r.tm.mu.Lock()
+		defer r.tm.mu.Unlock()
+		return len(r.tm.ts) > 0
+	})
+	if n := len(r.h.windows()); n != 0 {
+		t.Fatalf("%d windows before the tick", n)
+	}
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
+	waitFor(t, "dropped", w.isDropped)
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"t1"}) {
+		t.Fatalf("focused %v", got)
+	}
+}
+
+// W closes the selected window, Q every window of the selected app.
+func TestCloseAndQuit(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginAppWindows})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyW}})
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyQ}})
+	waitFor(t, "closes", func() bool {
+		r.be.mu.Lock()
+		defer r.be.mu.Unlock()
+		return len(r.be.closed) == 3
+	})
+	r.be.mu.Lock()
+	got := append([]string(nil), r.be.closed...)
+	r.be.mu.Unlock()
+	// The calls run in parallel: W's f2, then Q's f1 and f2, in any order.
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, []string{"f1", "f2", "f2"}) {
+		t.Fatalf("closed %v, want f2 (W) and f1, f2 (Q)", got)
+	}
+}
+
+// No windows at all: Alt+Tab maps nothing, so no clear window is left
+// holding the keyboard.
+func TestNoWindowsMapsNothing(t *testing.T) {
+	be := newFakeBackend()
+	r := newRig(t, be, false)
+	w := r.win(t, 0) // the prewarmed window
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "the list read", func() bool { return be.listCount() >= 2 })
+	r.tm.fire(switcher.QuickTap)
+	time.Sleep(20 * time.Millisecond)
+	if cs := w.commands(); len(cs) != 0 {
+		t.Fatalf("commands %+v, want none", cs)
+	}
+}

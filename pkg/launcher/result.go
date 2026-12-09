@@ -27,11 +27,14 @@ type Command struct {
 type Result struct {
 	// ID is "app:firefox.desktop", "action:Power/restart", "setting:network",
 	// "toggle:wifi" or "flathub:org.gimp.GIMP".
-	ID       string
-	Kind     Kind
-	Title    string
-	Detail   string
-	Icon     string // icon name or absolute path
+	ID     string
+	Kind   Kind
+	Title  string
+	Detail string
+	Icon   string // icon name or absolute path
+	// WMClass is an app's StartupWMClass: the window class or app ID its
+	// windows have when it is not the desktop entry's ID.
+	WMClass  string
 	Keywords []string
 	Run      Command
 	// Confirm, when set, is the "Press ↵ again to …" text.

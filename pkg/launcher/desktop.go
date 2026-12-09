@@ -254,12 +254,13 @@ func entryResult(path, id string, desktops, langs []string, tryExec func(string)
 		return Result{}, false
 	}
 	r := Result{
-		ID:     "app:" + id,
-		Kind:   KindApp,
-		Title:  title,
-		Detail: e.localized("Comment", langs),
-		Icon:   e["Icon"],
-		Run:    Command{Argv: argv, Dir: e["Path"], Terminal: e["Terminal"] == "true"},
+		ID:      "app:" + id,
+		Kind:    KindApp,
+		Title:   title,
+		Detail:  e.localized("Comment", langs),
+		Icon:    e["Icon"],
+		WMClass: e["StartupWMClass"],
+		Run:     Command{Argv: argv, Dir: e["Path"], Terminal: e["Terminal"] == "true"},
 	}
 	r.Keywords = append(r.Keywords, splitList(e.localized("Keywords", langs))...)
 	if gn := e.localized("GenericName", langs); gn != "" {
@@ -348,4 +349,40 @@ func ExecArgv(execLine string) ([]string, error) {
 		return nil, errors.New("exec: empty command")
 	}
 	return argv, nil
+}
+
+// MatchApp finds the app (from LoadApps) whose windows have the Wayland
+// app ID or X11 class appID, as the window switcher shows them. In order:
+// the desktop entry's ID is appID, its StartupWMClass is appID (any case),
+// the ID is appID in another case, the last part of a reverse-DNS ID is
+// appID ("org.mozilla.firefox" for "firefox", "org.gnome.Nautilus" for
+// "nautilus"), or the command's name is appID.
+func MatchApp(apps []Result, appID string) (Result, bool) {
+	if appID == "" {
+		return Result{}, false
+	}
+	stem := func(r Result) string {
+		return strings.TrimSuffix(strings.TrimPrefix(r.ID, "app:"), ".desktop")
+	}
+	rules := []func(Result) bool{
+		func(r Result) bool { return stem(r) == appID },
+		func(r Result) bool { return r.WMClass != "" && strings.EqualFold(r.WMClass, appID) },
+		func(r Result) bool { return strings.EqualFold(stem(r), appID) },
+		func(r Result) bool {
+			s := stem(r)
+			i := strings.LastIndexByte(s, '.')
+			return i >= 0 && strings.EqualFold(s[i+1:], appID)
+		},
+		func(r Result) bool {
+			return len(r.Run.Argv) > 0 && strings.EqualFold(filepath.Base(r.Run.Argv[0]), appID)
+		},
+	}
+	for _, rule := range rules {
+		for _, r := range apps {
+			if r.Kind == KindApp && rule(r) {
+				return r, true
+			}
+		}
+	}
+	return Result{}, false
 }
