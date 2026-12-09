@@ -188,6 +188,27 @@ setup_noctalia_lock() {
 	live_chown "$root/home/live/.config"
 }
 
+# The saved-password store (gnome-keyring). At a password login
+# pam_gnome_keyring creates the login keyring and unlocks it with the password;
+# `live` logs in without one, so the first app that asks for the default
+# keyring (Noctalia probes it when it starts, a browser stores a cookie key)
+# got gcr-prompter's "Choose password for new keyring" over the live desktop.
+# An empty login keyring in gnome-keyring's plain-text format opens without a
+# password, and `default` names it the default keyring. The live user has no
+# password, so a password on it would protect nothing; the file lives in the
+# live user's home (tmpfs here) and is gone at the next boot. Only where the
+# image has gnome-keyring.
+setup_keyring() {
+	[ -x "$root/usr/bin/gnome-keyring-daemon" ] || return 0
+	d="$root/home/live/.local/share/keyrings"
+	mkdir -p "$d"
+	printf '[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' >"$d/login.keyring"
+	printf 'login' >"$d/default"
+	chmod 0700 "$d"
+	chmod 0600 "$d/login.keyring" "$d/default"
+	live_chown "$root/home/live/.local"
+}
+
 # The screen lockers check the password through PAM. Locks that no setting
 # turns off can still happen on COSMIC: cosmic-greeter's locker locks when logind
 # prepares to sleep. `live` has no password, so the lock screens accept it:
@@ -251,4 +272,5 @@ setup_greetd
 setup_cosmic_lock
 setup_noctalia_lock
 setup_installer_launcher
+setup_keyring
 setup_pam

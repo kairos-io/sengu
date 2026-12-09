@@ -128,6 +128,23 @@ r4=$(new_root); : >"$r4/run/cos/live_mode"; mkdir -p "$r4/usr/share/sengu"; : >"
 run "$r4" "$plain_cmd"
 check "niri: no Noctalia override off the live path" test -z "$(find "$r4/home" -name '99-sengu-live.toml')"
 
+# The keyring: an empty, password-less login keyring for live, so no
+# "Choose password for new keyring" prompt; only where gnome-keyring is.
+r5=$(new_root); : >"$r5/run/cos/live_mode"; mkdir -p "$r5/usr/bin" "$r5/home/kairos"
+: >"$r5/usr/bin/gnome-keyring-daemon"; chmod +x "$r5/usr/bin/gnome-keyring-daemon"
+run "$r5" "$live_cmd"
+k="$r5/home/live/.local/share/keyrings"
+check "keyring: plain-text login keyring for live" grep -qx '\[keyring\]' "$k/login.keyring"
+check "keyring: it is named Login and never locks" sh -c "grep -qx 'display-name=Login' '$k/login.keyring' && grep -qx 'lock-on-idle=false' '$k/login.keyring' && grep -qx 'lock-after=false' '$k/login.keyring'"
+eq "keyring: login is the default keyring" "login" "$(cat "$k/default")"
+eq "keyring: the directory is private" "700" "$(stat -c %a "$k")"
+check "keyring: nothing in kairos' home" test ! -e "$r5/home/kairos/.local"
+check "keyring: none without gnome-keyring in the image" test ! -e "$r2/home/live/.local/share/keyrings"
+r5=$(new_root); : >"$r5/run/cos/live_mode"; mkdir -p "$r5/usr/bin"
+: >"$r5/usr/bin/gnome-keyring-daemon"; chmod +x "$r5/usr/bin/gnome-keyring-daemon"
+run "$r5" "$plain_cmd"
+check "keyring: none off the live path" test -z "$(find "$r5/home" -name login.keyring)"
+
 # PAM: the lock screens accept `live` (COSMIC locks before suspend through
 # logind, with no setting to turn that off). The real service files are used.
 pam_root() { # pam_root CMDLINE -> a root with the repo's lock and login services

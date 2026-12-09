@@ -18,6 +18,10 @@ polkit_agent = true
 # the other variants keep. Noctalia does not record a copy that a password
 # manager marks with x-kde-passwordManagerHint.
 clipboard_history_max_entries = 200
+# No Noctalia setup wizard ("Welcome to Noctalia") on a user's first login:
+# Sengu Welcome is the first-login flow, and the choices the wizard offers
+# (theme, wallpaper, bar) are set here already.
+setup_wizard_enabled = false
 
 # The blurred wallpaper behind niri's overview (Super+O); /etc/niri/config.kdl
 # places it in the overview backdrop.
