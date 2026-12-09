@@ -57,6 +57,11 @@ after 0007) and
 the switcher are left out of the toplevel lists, so the dock, the panel's
 window title, the workspaces overview and the switcher itself do not show
 them; it applies after 0008) and
+`cosmic-comp/0010-sengu-software-renderer-shaders.patch` (a backport of
+upstream aef7e8ba: the llvmpipe renderer used when there is no GPU render
+node compiles cosmic-comp's shaders too, so capturing a window with a
+frosted background no longer crashes the compositor; drop it on the COSMIC
+bump that contains that commit; it applies after 0009) and
 `cosmic-applets/0001-sengu-dock-magnify.patch` (with `magnify` on in
 `io.kairos.Sengu.Effects`, the dock's icons grow under the pointer, the
 neighbours less, like macOS; each icon keeps its slot and grows away from

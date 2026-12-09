@@ -1,0 +1,52 @@
+Sengu: compile cosmic-comp's shaders for the software renderer too.
+
+Upstream: cosmic-comp epoch-1.11.0 (https://github.com/pop-os/cosmic-comp),
+src/backend/kms/mod.rs. Backport of one commit made after epoch-1.11.0:
+  aef7e8ba48 fix(kms): Initialize shaders for software renderer
+It is upstream's patch unchanged; it applies after 0009 (hunk 3 at an offset).
+
+What: software_renderer(), the llvmpipe renderer that cosmic-comp uses when
+there is no GPU render node, runs init_shaders like every other renderer.
+
+Why: offscreen_renderer() falls back to that renderer for screen and window
+captures. Capturing a window with a frosted (blurred) background, such as
+COSMIC Files or COSMIC Text Editor, then asked for the blur shaders and
+cosmic-comp panicked ("Custom Shaders not initialized",
+blur_effect.rs:113), which ends the session. The Sengu window switcher
+captures the windows for its pictures on every focus change, panel open or
+not, so in software rendering just opening COSMIC Files logged the user out.
+Upstream issue: pop-os/cosmic-comp#3196.
+
+Drop this patch on the COSMIC bump that contains aef7e8ba48.
+
+diff --git a/src/backend/kms/mod.rs b/src/backend/kms/mod.rs
+index df06dd6726..1445859b3d 100644
+--- a/src/backend/kms/mod.rs
++++ b/src/backend/kms/mod.rs
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-only
+ 
+ use crate::{
++    backend::render::init_shaders,
+     config::{CompOutputConfig, ScreenFilter},
+     shell::Shell,
+     state::BackendData,
+@@ -53,6 +54,7 @@ use surface::GbmDrmOutput;
+ use tracing::{debug, error, info, warn};
+ 
+ use std::{
++    borrow::BorrowMut,
+     collections::{HashMap, HashSet},
+     path::Path,
+     sync::{Arc, RwLock, atomic::AtomicBool},
+@@ -361,7 +363,9 @@ fn software_renderer() -> anyhow::Result<GlowRenderer> {
+         .ok_or_else(|| anyhow::anyhow!("no EGL device found with `EGL_MESA_device_software`"))?;
+     let display = unsafe { EGLDisplay::new(device)? };
+     let context = EGLContext::new(&display)?;
+-    unsafe { Ok(GlowRenderer::new(context)?) }
++    let mut renderer = unsafe { GlowRenderer::new(context)? };
++    init_shaders(renderer.borrow_mut()).context("Failed to initialize shaders")?;
++    Ok(renderer)
+ }
+ 
+ fn init_udev(
