@@ -24,11 +24,23 @@ const backendTimeout = 2 * time.Second
 // daemon's loop: the panel's 100 ms budget allows no more.
 const listTimeout = 100 * time.Millisecond
 
-// restoreDelay is how long after a cancelled session's window is hidden the
-// daemon focuses the window that had the focus before it. The compositor
-// (niri) picks a window to focus when the switcher's window unmaps; a
-// call sent at once could come first and be overridden by that choice.
-const restoreDelay = 100 * time.Millisecond
+// The focus restore after a cancelled session (see scheduleRestore).
+// niri picks a window to focus when the switcher's window unmaps, so the
+// daemon's Focus must come after that.
+//
+//   - A kept window (the Wayland build) posts msgHidden once its
+//     setVisible(false) has returned; the restore runs restoreSettle
+//     after it. The unmap is a commit that the compositor handles when it
+//     reads it, so a short margin covers the flush.
+//   - With no kept window to wait for (the window is closed, or gone) the
+//     restore runs restoreDelay after the session ended.
+//   - restoreBackstop runs it anyway when a kept window never says it is
+//     hidden (wedged), so the focus is not left on niri's pick.
+const (
+	restoreSettle   = 20 * time.Millisecond
+	restoreDelay    = 100 * time.Millisecond
+	restoreBackstop = 1500 * time.Millisecond
+)
 
 // pictureW is the widest picture asked of a capture: the card at 2x.
 const pictureW = 2 * cardW
@@ -88,6 +100,8 @@ const (
 	msgGrabKey
 	// msgGrabLost: the grab's X connection is gone.
 	msgGrabLost
+	// msgHidden: window w unmapped itself for the hide command seq.
+	msgHidden
 	// msgRestore: the window of cancelled session sess is hidden; focus
 	// the window that had the focus when it began.
 	msgRestore
@@ -184,6 +198,10 @@ type daemon struct {
 	before switcher.Window
 	picked bool
 	closed map[string]bool
+	// restoring is the session whose restore is pending (0: none), and
+	// hideSeq the hide command it waits to see done.
+	restoring uint64
+	hideSeq   uint64
 }
 
 // excluded are the app IDs the switcher never lists: itself and the
@@ -430,6 +448,12 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			}
 			d.apply(d.sess.Key(k, d.now()))
 		}
+	case msgHidden:
+		if m.w == d.win && d.restoring != 0 && m.seq == d.hideSeq {
+			gen := d.restoring
+			d.after(restoreSettle, func() { d.post(msg{kind: msgRestore, sess: gen}) })
+		}
+		return
 	case msgRestore:
 		d.restore(m.sess)
 		return
@@ -464,7 +488,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			d.sess = nil
 			d.visible = false
 			d.stopGrab()
-			d.scheduleRestore()
+			d.scheduleRestore(false)
 		}
 		d.snaps.PanelHidden()
 		d.prewarm()
@@ -621,7 +645,7 @@ func (d *daemon) end(restore bool) {
 	d.snaps.PanelHidden()
 	d.stopGrab()
 	if restore {
-		d.scheduleRestore()
+		d.scheduleRestore(d.keep && d.win != nil && d.shown)
 	}
 	if d.win == nil || !d.shown {
 		d.shown = false
@@ -630,6 +654,7 @@ func (d *daemon) end(restore bool) {
 	d.shown = false
 	if d.keep {
 		d.seq++
+		d.hideSeq = d.seq
 		d.win.post(winCmd{seq: d.seq})
 		return
 	}
@@ -640,22 +665,32 @@ func (d *daemon) end(restore bool) {
 // scheduleRestore is the one helper every cancel path goes through (Esc,
 // the bus's Hide, the window's death, a session left with nothing to
 // focus). The window losing the keyboard does not: focus moved on purpose.
-// A session that focused a window does not restore. Otherwise, once the
-// window is hidden, the window focused when the session began gets the
-// focus again: niri, unlike sway, gives it to another window when the
-// switcher's unmaps. It runs after the window's hide, so it is a timer.
-func (d *daemon) scheduleRestore() {
+// A session that focused a window does not restore. Otherwise the window
+// focused when the session began gets the focus again once the switcher's
+// window is hidden: niri, unlike sway, gives the focus to another window
+// when it unmaps. hidden says a kept window is about to be hidden and
+// will say so (msgHidden); else a timer stands in.
+func (d *daemon) scheduleRestore(hidden bool) {
 	if d.picked || d.before.ID == "" {
 		return
 	}
 	gen := d.sessGen
-	d.after(restoreDelay, func() { d.post(msg{kind: msgRestore, sess: gen}) })
+	d.restoring = gen
+	wait := restoreDelay
+	if hidden {
+		wait = restoreBackstop
+	}
+	d.after(wait, func() { d.post(msg{kind: msgRestore, sess: gen}) })
 }
 
 // restore focuses the window that had the focus before session gen,
 // unless a newer session began, or the window is gone or being closed
 // (W or Q in the session): then nothing is focused.
 func (d *daemon) restore(gen uint64) {
+	if gen != d.restoring {
+		return
+	}
+	d.restoring = 0
 	if gen != d.sessGen || d.live() || d.closed[d.before.ID] {
 		return
 	}

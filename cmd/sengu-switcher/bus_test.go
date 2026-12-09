@@ -92,15 +92,22 @@ type fakeWindow struct {
 	cmds    []winCmd
 	wedged  bool
 	dropped bool
+	// noHidden: the window acks but never says it unmapped.
+	noHidden bool
 }
 
 func (w *fakeWindow) post(c winCmd) {
 	w.mu.Lock()
 	w.cmds = append(w.cmds, c)
-	wedged := w.wedged
+	wedged, noHidden := w.wedged, w.noHidden
 	w.mu.Unlock()
 	if !wedged {
-		go w.d.post(msg{kind: msgAck, w: w, seq: c.seq})
+		go func() {
+			w.d.post(msg{kind: msgAck, w: w, seq: c.seq})
+			if !c.show && !noHidden {
+				w.d.post(msg{kind: msgHidden, w: w, seq: c.seq})
+			}
+		}()
 	}
 }
 
@@ -712,10 +719,18 @@ func TestFocusTakesSnapshot(t *testing.T) {
 }
 
 // fireRestore waits for the daemon to schedule the focus restore and runs
-// it, as the timer would time.Millisecond after the window is hidden.
+// it: restoreSettle after the window said it is hidden, or restoreDelay
+// when there is no kept window to wait for.
 func fireRestore(t *testing.T, r *rig) {
 	t.Helper()
-	waitFor(t, "the restore timer", func() bool { return r.tm.fire(restoreDelay) > 0 })
+	waitFor(t, "the restore timer", func() bool {
+		return r.tm.fire(restoreSettle)+r.tm.fire(restoreDelay) > 0
+	})
+}
+
+// restoreQueued reports whether any restore timer is queued (it runs them).
+func restoreQueued(r *rig) bool {
+	return r.tm.fire(restoreSettle)+r.tm.fire(restoreDelay)+r.tm.fire(restoreBackstop) > 0
 }
 
 // Every way a session ends without a pick focuses the window that had the
@@ -766,8 +781,11 @@ func TestPickDoesNotRestore(t *testing.T) {
 	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
 	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
 	waitFor(t, "the pick", func() bool { return len(r.be.focusedIDs()) == 1 })
-	r.tm.fire(restoreDelay)
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
 	time.Sleep(50 * time.Millisecond)
+	if restoreQueued(r) {
+		t.Fatal("a pick queued a restore")
+	}
 	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"t1"}) {
 		t.Fatalf("focused %v, want [t1]", got)
 	}
@@ -839,6 +857,7 @@ func TestCancelRestoreSkipsWhenANewSessionBegan(t *testing.T) {
 		}
 		return n >= 2
 	})
+	r.tm.fire(restoreSettle)
 	r.tm.fire(restoreDelay)
 	time.Sleep(50 * time.Millisecond)
 	if got := r.be.focusedIDs(); len(got) != 0 {
@@ -855,9 +874,34 @@ func TestFocusOutDoesNotRestore(t *testing.T) {
 	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
 	r.d.post(msg{kind: msgFocusOut, w: w})
 	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
-	r.tm.fire(restoreDelay)
 	time.Sleep(50 * time.Millisecond)
+	if restoreQueued(r) {
+		t.Fatal("losing the keyboard queued a restore")
+	}
 	if got := r.be.focusedIDs(); len(got) != 0 {
 		t.Fatalf("focused %v, want nothing", got)
+	}
+}
+
+// The restore waits for the window to say it unmapped: with a window that
+// never does, nothing is focused until the backstop, which then focuses
+// the window that had the focus.
+func TestCancelRestoreWaitsForTheUnmap(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	w.mu.Lock()
+	w.noHidden = true
+	w.mu.Unlock()
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	waitFor(t, "the backstop timer", func() bool { return r.tm.fire(restoreBackstop) > 0 })
+	waitFor(t, "the restoring focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"f1"}) {
+		t.Fatalf("focused %v, want [f1]", got)
+	}
+	if r.tm.fire(restoreSettle)+r.tm.fire(restoreDelay) != 0 {
+		t.Fatal("a settle or bare timer was queued for a window that never unmapped")
 	}
 }

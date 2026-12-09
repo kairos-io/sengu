@@ -107,7 +107,7 @@ Previews, within approach 1:
 | Alt+` (switcher closed) | Opens with the current app's windows row active, on its second most recent window: cycles the windows of one app. |
 | W | Closes the selected window. On the app row it does nothing. |
 | Q | Quits the selected app: closes all its windows. The tile stays until its last window is gone. |
-| Esc | Cancels: the window focused before the session gets the focus again once the panel is hidden (niri hands it to another window when the panel unmaps), unless it was closed in the session. Esc and Hide do; the panel losing the keyboard does not (focus moved on purpose). |
+| Esc | Cancels: the window focused before the session gets the focus again once the panel is hidden (niri hands it to another window when the panel unmaps), unless it was closed in the session. Esc and Hide do, after the window reports it unmapped; the panel losing the keyboard does not (focus moved on purpose). A click on another window in the few milliseconds before the restore is overridden. |
 | Alt released | Focuses the selection and hides the panel. |
 | Mouse | Hover selects; click focuses at once. |
 

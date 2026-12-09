@@ -5534,7 +5534,8 @@ FROM niri-build AS niri
 # renovate: datasource=github-tags depName=YaLTeR/niri extractVersion=^v(?<version>\d+(\.\d+)*)$
 ARG NIRI_VERSION=26.04
 ENV CARGO_TARGET_DIR=/cargo-target
-# patches/niri: software rendering when no GPU driver works (see the patch).
+# patches/niri: software rendering when no GPU driver works, and a position
+# for tiled windows in the IPC for the window switcher (see the patches).
 COPY patches/niri/ /patches/niri/
 RUN --mount=type=cache,id=cosmic-cargo-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=niri-target,target=/cargo-target,sharing=locked \

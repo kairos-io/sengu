@@ -216,6 +216,9 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 				setVisible(w, false)
 				mapped = false
 			}
+			// Hidden now: the daemon's focus restore waits for this,
+			// since the compositor picks a window to focus at the unmap.
+			d.post(msg{kind: msgHidden, w: gw, seq: c.seq})
 			return
 		}
 		if !have {
