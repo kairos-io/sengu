@@ -108,8 +108,12 @@ func captureShots(ctx context.Context, grab ScreenGrab, shots []shot, places map
 			return
 		}
 		for _, s := range byOutput[name] {
-			r := s.rect.Intersect(image.Rectangle{Max: size})
-			if r.Empty() {
+			// Only a window wholly on its output: a strip of a
+			// half-visible one (a niri column scrolled half out)
+			// is no picture of it, and would replace a whole
+			// snapshot taken earlier.
+			r := s.rect
+			if r.Empty() || !r.In(image.Rectangle{Max: size}) {
 				continue
 			}
 			px := image.Rect(

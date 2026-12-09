@@ -594,3 +594,61 @@ func TestDetectGrab(t *testing.T) {
 		t.Errorf("socket %q", got)
 	}
 }
+
+// A window partly off its output (a niri column scrolled half out of view)
+// gets no picture, so a whole snapshot taken earlier is kept.
+func TestPartlyOffScreenKeepsSnapshot(t *testing.T) {
+	fc := newFakeCompositor(t, fakeOutput{name: "eDP-1", w: 1920, h: 1080, paint: quadrants(image.Rect(0, 30, 960, 1080))})
+	var mu sync.Mutex
+	x := 0.0 // window 12's tile x in the workspace view
+	sock, reqs := niriServer(t, func(req string) string {
+		switch req {
+		case `"Outputs"`:
+			return `{"Ok":{"Outputs":{"eDP-1":{"name":"eDP-1","logical":{"x":0,"y":0,"width":1920,"height":1080,"scale":1.0,"transform":"Normal"}}}}}`
+		case `"Workspaces"`:
+			return `{"Ok":{"Workspaces":[{"id":1,"idx":1,"name":null,"output":"eDP-1","is_active":true,"is_focused":true}]}}`
+		case `"Windows"`:
+			mu.Lock()
+			defer mu.Unlock()
+			return fmt.Sprintf(`{"Ok":{"Windows":[{"id":12,"title":"t","app_id":"foot","workspace_id":1,"is_focused":true,`+
+				`"layout":{"tile_size":[960.0,1050.0],"tile_pos_in_workspace_view":[%g,30.0]}}]}}`, x)
+		}
+		return `{"Err":"unexpected"}`
+	})
+	go func() { // the server records every request: keep it from blocking
+		for range reqs {
+		}
+	}()
+	be := WithScreenGrab(NewNiri(sock), WaylandScreencopy(fc.sock))
+	landed := make(chan string, 4)
+	s := NewSnapshots(func(ctx context.Context, ids []string) <-chan Picture { return be.Capture(ctx, ids, 416) }, time.Second)
+	s.Grace, s.Settle = 0, 0
+	s.OnPicture = func(id string) { landed <- id }
+	s.SetWindows([]string{"12"})
+	s.CaptureNow()
+	select {
+	case <-landed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no picture of the whole window")
+	}
+	whole, ok := s.Get("12")
+	if !ok || whole.Bounds().Size() != image.Pt(416, 455) {
+		t.Fatalf("whole window's picture: %v %v", ok, whole)
+	}
+	// Scrolled half out of view on the right; and on the left.
+	for _, nx := range []float64{1440, -480} {
+		mu.Lock()
+		x = nx
+		mu.Unlock()
+		pics := collect(t, be.Capture(context.Background(), []string{"12"}, 416))
+		if len(pics) != 0 {
+			t.Fatalf("x=%v: a half-visible window got a picture %v", nx, pics["12"].Img.Bounds())
+		}
+	}
+	// Through Snapshots: the whole snapshot stays.
+	s.CaptureNow()
+	time.Sleep(200 * time.Millisecond)
+	if img, ok := s.Get("12"); !ok || img != whole {
+		t.Fatal("the whole snapshot was replaced or dropped")
+	}
+}
