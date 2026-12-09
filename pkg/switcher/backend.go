@@ -60,8 +60,8 @@ func Detect(getenv func(string) string) (Backend, error) {
 			return NewI3IPC(s), nil
 		}
 	}
-	if getenv("NIRI_SOCKET") != "" {
-		return nil, errors.New("switcher: niri is not supported yet")
+	if s := getenv("NIRI_SOCKET"); s != "" {
+		return NewNiri(s), nil
 	}
 	if strings.Contains(strings.ToUpper(getenv("XDG_CURRENT_DESKTOP")), "COSMIC") {
 		return nil, errors.New("switcher: COSMIC is not supported yet")

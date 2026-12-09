@@ -260,8 +260,12 @@ func TestDetect(t *testing.T) {
 	if b, err := Detect(env(map[string]string{"I3SOCK": "/s"})); err != nil || b == nil {
 		t.Errorf("i3: %v", err)
 	}
+	if b, err := Detect(env(map[string]string{"NIRI_SOCKET": "/n"})); err != nil || b == nil {
+		t.Errorf("niri: %v", err)
+	} else if _, ok := b.(*niriBackend); !ok {
+		t.Errorf("niri: got %T", b)
+	}
 	for _, m := range []map[string]string{
-		{"NIRI_SOCKET": "/n"},
 		{"XDG_CURRENT_DESKTOP": "COSMIC"},
 		{},
 	} {

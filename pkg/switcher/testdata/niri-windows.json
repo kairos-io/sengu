@@ -1,0 +1,14 @@
+[
+  {"id": 12, "title": "~/_git/sengu", "app_id": "foot", "pid": 2301, "workspace_id": 1, "is_focused": true, "is_floating": false, "is_urgent": false,
+   "layout": {"pos_in_scrolling_layout": [1, 1], "tile_size": [960.0, 1050.0], "window_size": [956, 1046], "tile_pos_in_workspace_view": [0.0, 30.0], "window_offset_in_tile": [2.0, 2.0]},
+   "focus_timestamp": {"secs": 5000, "nanos": 120000000}},
+  {"id": 13, "title": "Sengu - Mozilla Firefox", "app_id": "org.mozilla.firefox", "pid": 2410, "workspace_id": 2, "is_focused": false, "is_floating": false, "is_urgent": false,
+   "layout": {"pos_in_scrolling_layout": [1, 1], "tile_size": [1280.5, 1050.0], "window_size": [1280, 1046], "tile_pos_in_workspace_view": [640.0, 30.0], "window_offset_in_tile": [2.0, 2.0]},
+   "focus_timestamp": {"secs": 4990, "nanos": 0}},
+  {"id": 14, "title": "Volume Control", "app_id": "org.pulseaudio.pavucontrol", "pid": 2555, "workspace_id": 3, "is_focused": false, "is_floating": true, "is_urgent": false,
+   "layout": {"pos_in_scrolling_layout": null, "tile_size": [700.0, 500.0], "window_size": [700, 500], "tile_pos_in_workspace_view": [400.0, 200.0], "window_offset_in_tile": [0.0, 0.0]},
+   "focus_timestamp": null},
+  {"id": 15, "title": null, "app_id": null, "pid": null, "workspace_id": null, "is_focused": false, "is_floating": false, "is_urgent": false,
+   "layout": {"pos_in_scrolling_layout": null, "tile_size": [0.0, 0.0], "window_size": [0, 0], "tile_pos_in_workspace_view": null, "window_offset_in_tile": [0.0, 0.0]},
+   "focus_timestamp": null}
+]

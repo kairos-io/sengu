@@ -306,5 +306,11 @@ autostart, the bindings and the helper, and `check-switcher.sh` proves it.
 - The exact tile and card sizes on small screens, the animation (if any) of
   the selection ring.
 - How Tab is deduplicated between the bus and the key.
-- Whether niri's IPC gives enough geometry for cropping; if not, icon cards
-  on niri (say so here).
+- Whether niri's IPC gives enough geometry for cropping: yes, from the
+  niri-ipc v26.04 types (read from source; Task 10 confirms on a live niri).
+  `Window.layout` has `tile_size` (w, h, logical, fractional) and
+  `tile_pos_in_workspace_view` (x, y, `Option`, none for windows off screen),
+  plus `window_size` and `window_offset_in_tile`. The niri backend sets
+  `Window.Rect` from the tile (position and size, rounded); the position is
+  within the workspace view, which equals output-logical pixels for the
+  active workspace. Windows with no position get an empty Rect.
