@@ -13,6 +13,8 @@ The system disk of Sengu shows as **Sengu's system disk**. You cannot change it 
 
 Sengu mounts the disk at `/run/media/<your user name>/<the label of the disk>`. Open this folder in your file manager.
 
+On COSMIC, the **Files** app also shows the disk in its sidebar when you plug it in. Click the disk to mount it.
+
 Sengu reads disks with exFAT, FAT, NTFS, ext4, Btrfs and XFS.
 
 ## Remove a USB disk

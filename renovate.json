@@ -251,6 +251,13 @@
         "OpenPrinting/libcupsfilters"
       ],
       "allowedVersions": "<2.2"
+    },
+    {
+      "description": "GVfs 1.58 and newer need GLib 2.83; the image has GLib 2.82, so GVfs stays on the 1.56 series",
+      "matchDepNames": [
+        "GNOME/gvfs"
+      ],
+      "allowedVersions": "<1.57"
     }
   ]
 }

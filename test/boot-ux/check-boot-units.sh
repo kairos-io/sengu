@@ -18,8 +18,8 @@
 # - UPower and power-profiles-daemon are installed and run from boot on the
 #   desktop images and the agent.
 # - udisks2 is installed and run from boot on the desktop images, with the
-#   polkit rule and the udev rule that hides the Kairos partitions; the agent
-#   has none.
+#   polkit rule and the udev rule that hides the Kairos partitions, and GVfs
+#   (the GIO module and the udisks2 volume monitor); the agent has none.
 #
 # - smartctl and smartd (off) from the smartmontools layer, on every image.
 #
@@ -148,6 +148,8 @@ elif run "grep -qx FLAVOR=agent /etc/sengu/release" >/dev/null 2>&1; then
         "! test -e /usr/lib/udisks2/udisksd && ! test -e /usr/lib/systemd/system/udisks2.service && ! test -L /etc/systemd/system/multi-user.target.wants/udisks2.service"
     check "exfatprogs is removed from the agent image" \
         "! test -e /usr/bin/mkfs.exfat && ! test -e /usr/bin/exfatlabel"
+    check "GVfs is removed from the agent image" \
+        "! test -e /usr/lib/gio/modules/libgvfsdbus.so && ! test -e /usr/lib/gio/modules/libgioremote-volume-monitor.so && ! test -e /usr/lib/gvfs && ! grep -qsE 'gvfs|gioremote' /usr/lib/gio/modules/giomodule.cache && ! test -e /usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service"
 else
     check "udisks2: daemon and unit are installed" \
         "test -x /usr/lib/udisks2/udisksd && grep -q '^ExecStart=/usr/lib/udisks2/udisksd' /usr/lib/systemd/system/udisks2.service"
@@ -168,6 +170,14 @@ else
         "r=/usr/lib/udev/rules.d/90-sengu-udisks-ignore.rules && grep -q 'COS_\\*.*UDISKS_IGNORE' \$r && grep -q 'crypto_LUKS.*UDISKS_IGNORE' \$r && grep -q 'COS_.*UDISKS_SYSTEM' \$r"
     check "udisks2: the udev rule has no syntax errors" \
         "udevadm verify /usr/lib/udev/rules.d/90-sengu-udisks-ignore.rules"
+    # GVfs: without its GIO module in the module cache, COSMIC Files and the
+    # file choosers never list a disk that is plugged in but not mounted.
+    check "GVfs: the GIO module cache lists libgvfsdbus.so and the remote volume monitor" \
+        "c=/usr/lib/gio/modules/giomodule.cache && test -f /usr/lib/gio/modules/libgvfsdbus.so && grep -q '^libgvfsdbus\\.so: .*gio-vfs' \$c && grep -q '^libgioremote-volume-monitor\\.so: .*gio-volume-monitor' \$c"
+    check "GVfs: the udisks2 volume monitor and gvfsd are installed and D-Bus activated" \
+        "test -f /usr/share/gvfs/remote-volume-monitors/udisks2.monitor && s=/usr/share/dbus-1/services && grep -qx 'Exec=/usr/lib/gvfs/gvfs-udisks2-volume-monitor' \$s/org.gtk.vfs.UDisks2VolumeMonitor.service && grep -qx 'Exec=/usr/lib/gvfs/gvfsd' \$s/org.gtk.vfs.Daemon.service"
+    check "GVfs: its libraries resolve" \
+        "! ldd /usr/lib/gio/modules/libgvfsdbus.so /usr/lib/gio/modules/libgioremote-volume-monitor.so /usr/lib/gvfs/gvfsd /usr/lib/gvfs/gvfs-udisks2-volume-monitor 2>&1 | grep -qE 'not found|No such file|Error'"
 fi
 
 # Disk health: smartctl and smartd from the smartmontools layer, on every image

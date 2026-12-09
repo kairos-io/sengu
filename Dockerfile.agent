@@ -385,6 +385,19 @@ RUN rm -rf /usr/bin/udisksctl /usr/sbin/umount.udisks2 /usr/lib/udisks2 \
     ! test -e /usr/bin/udisksctl && ! test -e /usr/lib/udisks2 && \
     ! test -e /etc/udisks2/mount_options.conf && \
     ! grep -rqs 'io.kairos.sengu-update.shares' /usr/share/polkit-1
+# GVfs goes with udisks2: its volume monitor has no udisks2 to read, and the
+# appliance has no file manager. Every file of the gvfs stage (the list it
+# wrote) goes, then the GIO module cache and the schemas are built again
+# without it.
+RUN test -f /usr/share/sengu/gvfs.files && \
+    xargs rm -f < /usr/share/sengu/gvfs.files && \
+    rm -rf /usr/lib/gvfs /usr/share/gvfs && \
+    gio-querymodules /usr/lib/gio/modules && \
+    glib-compile-schemas /usr/share/glib-2.0/schemas && \
+    ! test -e /usr/lib/gio/modules/libgvfsdbus.so && ! test -e /usr/lib/gio/modules/libgioremote-volume-monitor.so && \
+    ! grep -qsE 'gvfs|gioremote' /usr/lib/gio/modules/giomodule.cache && \
+    ! test -e /usr/share/dbus-1/services/org.gtk.vfs.Daemon.service && \
+    ! test -e /usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service
 # No firmware updater: the appliance is a VM (no system firmware to update)
 # with no tray and no Sengu System to offer one, and fwupd's daemon, LVFS
 # downloads and polkit rule are surface it does not need. fwupd's binaries,

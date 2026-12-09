@@ -5706,6 +5706,78 @@ RUN d=/gsettings-desktop-schemas/usr/share && \
     test "$(gsettings --schemadir /tmp/schemas get org.gnome.desktop.interface icon-theme 2>/dev/null)" = "'Conflux'" && \
     rm -rf /tmp/schemas
 
+# GVfs: the GIO modules (libgvfsdbus.so, libgioremote-volume-monitor.so) and
+# the session daemons through which every GIO program (COSMIC Files and its
+# file chooser, GTK's file chooser) lists drives and volumes. GIO's own volume
+# monitor sees only the mount table, so without GVfs a USB stick that is
+# plugged in but not mounted is not shown. gvfs-udisks2-volume-monitor reads
+# udisks2 (above) and mounts through it; gvfsd gives trash:///, recent:///,
+# computer:/// and network:/// (and ftp://, which has no option). Built after
+# gsettings-desktop-schemas, which its build requires. 1.56 is the last series on
+# GLib 2.82 (1.58 needs 2.83), so renovate.json holds it below 1.57. Every
+# backend that needs a library the image lacks, or that reaches the network
+# (afc, afp, archive, cdda, dnssd, goa, google, gphoto2, http, mtp, nfs,
+# onedrive, sftp, smb, wsdd), is off, and so are admin (polkit-gobject and
+# libcap for admin://), bluray, gcr, gcrypt, keyring and libusb. FUSE is off:
+# gvfsd-fuse only exposes the mounts of those backends to non-GIO programs,
+# and udisks2 mounts disks in /run/media itself. --libexecdir=lib/gvfs keeps
+# the daemons out of /usr/libexec (persistent on Kairos); the modules find
+# libgvfscommon there through their RPATH. The stage checks the modules load
+# (gio-querymodules dlopens them) and writes the file list
+# /usr/share/sengu/gvfs.files, which Dockerfile.agent removes. desktop-default
+# builds the module cache and compiles the schemas.
+FROM toolchain AS gvfs
+COPY --from=libucontext /libucontext /
+COPY --from=glib2 /glib2 /
+COPY --from=pcre2 /pcre2 /
+COPY --from=gettext-tools /gettext-tools /
+COPY --from=libgudev /libgudev /
+COPY --from=udisks2 /udisks2 /
+COPY --from=gsettings-desktop-schemas /gsettings-desktop-schemas /
+# renovate: datasource=gitlab-tags depName=GNOME/gvfs registryUrl=https://gitlab.gnome.org extractVersion=^(?<version>\d+(\.\d+)*)$
+ARG GVFS_VERSION=1.56.3
+ARG GVFS_SHA256=7b99f64a33437cb97987ac47a91cce73593994a9f1940f51661fa5eee0b42deb
+RUN mkdir -p /gvfs
+WORKDIR /build
+RUN curl --retry 5 --retry-delay 3 --retry-all-errors -fL https://download.gnome.org/sources/gvfs/${GVFS_VERSION%.*}/gvfs-${GVFS_VERSION}.tar.xz -o g.tar.xz && \
+    echo "${GVFS_SHA256}  g.tar.xz" | sha256sum -c - && \
+    tar -xf g.tar.xz && rm g.tar.xz && mv gvfs-* src
+WORKDIR /build/src
+RUN pip3 install meson ninja
+RUN meson setup buildDir ${COMMON_MESON_FLAGS} --libexecdir=lib/gvfs \
+      -Dsystemduserunitdir=/usr/lib/systemd/user -Dtmpfilesdir=no \
+      -Dudisks2=true -Dgudev=true -Dlogind=true \
+      -Dadmin=false -Dafc=false -Dafp=false -Darchive=false -Dburn=false -Dcdda=false \
+      -Ddnssd=false -Dgoa=false -Dgoogle=false -Dgphoto2=false -Dhttp=false -Dmtp=false \
+      -Dnfs=false -Donedrive=false -Dsftp=false -Dsmb=false -Dwsdd=false \
+      -Dbluray=false -Dfuse=false -Dgcr=false -Dgcrypt=false -Dkeyring=false -Dlibusb=false \
+      -Ddeprecated_apis=false -Ddevel_utils=false -Dinstalled_tests=false -Dman=false
+RUN DESTDIR=/gvfs ninja -C buildDir install && \
+    cd /gvfs && rm -rf usr/include usr/lib/pkgconfig usr/share/pkgconfig usr/share/man usr/share/doc && \
+    L=usr/share/licenses/gvfs && install -d "$L" && cp -p /build/src/COPYING "$L"/ && \
+    test -f usr/lib/gio/modules/libgvfsdbus.so && \
+    test -f usr/lib/gio/modules/libgioremote-volume-monitor.so && \
+    test -x usr/lib/gvfs/gvfsd && \
+    test -x usr/lib/gvfs/gvfs-udisks2-volume-monitor && \
+    test -x usr/lib/gvfs/gvfsd-trash && \
+    test -f usr/share/gvfs/remote-volume-monitors/udisks2.monitor && \
+    test -f usr/share/gvfs/mounts/trash.mount && \
+    test -f usr/share/dbus-1/services/org.gtk.vfs.Daemon.service && \
+    test -f usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service && \
+    test -f usr/lib/systemd/user/gvfs-udisks2-volume-monitor.service && \
+    grep -qx 'Exec=/usr/lib/gvfs/gvfs-udisks2-volume-monitor' usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service && \
+    ! LD_LIBRARY_PATH=/gvfs/usr/lib:/gvfs/usr/lib/gvfs ldd usr/lib/gio/modules/*.so usr/lib/gvfs/gvfsd \
+        usr/lib/gvfs/gvfs-udisks2-volume-monitor usr/lib/gvfs/gvfsd-trash | grep 'not found' && \
+    cp -a usr/lib/gio/modules /tmp/gio-modules && \
+    LD_LIBRARY_PATH=/gvfs/usr/lib/gvfs gio-querymodules /tmp/gio-modules && \
+    grep -q '^libgvfsdbus\.so: .*gio-vfs' /tmp/gio-modules/giomodule.cache && \
+    grep -q '^libgioremote-volume-monitor\.so: .*gio-volume-monitor' /tmp/gio-modules/giomodule.cache && \
+    rm -rf /tmp/gio-modules && \
+    mkdir -p usr/share/sengu && \
+    { find . ! -type d | sed 's#^\.##'; echo /usr/share/sengu/gvfs.files; } | sort -u > usr/share/sengu/gvfs.files && \
+    left=$(find . \( -name '*.h' -o -name '*.pc' -o -name '*.a' -o -name '*.la' \)) && \
+    { [ -z "$left" ] || { echo "gvfs: development files left: $left" >&2; exit 1; }; }
+
 # xdg-desktop-portal-gtk: the file chooser (and app chooser, print, settings)
 # Flatpak apps open through the portal, on Sway and niri (i3 has its own X11
 # build below). niri's portals.conf prefers gnome, then gtk; the GNOME backend
@@ -7237,6 +7309,10 @@ COPY --from=libbytesize /libbytesize /
 COPY --from=libnvme /libnvme /
 COPY --from=libblockdev /libblockdev /
 COPY --from=udisks2 /udisks2 /
+# GVfs: the GIO module and gvfs-udisks2-volume-monitor, so COSMIC Files and the
+# file choosers list a plugged-in disk and mount it through udisks2. The module
+# cache is built in the RUN below, the schemas with the others.
+COPY --from=gvfs /gvfs /
 # exFAT for the Disks page's Format (libblockdev runs mkfs.exfat).
 COPY --from=exfatprogs /exfatprogs/usr/sbin/ /usr/bin/
 # Firmware updates (fwupd, fwupdmgr, the LVFS remote, fwupdx64.efi). fwupd
@@ -7281,6 +7357,13 @@ RUN chmod 1777 /tmp; \
     # aborts a GTK app that opens a file chooser with no compiled schemas. On
     # i3 the AT-SPI bus launcher, which GTK starts for snixembed, aborts too.
     if [ -d /usr/share/glib-2.0/schemas ]; then glib-compile-schemas /usr/share/glib-2.0/schemas || exit 1; fi; \
+    # GIO loads a module from /usr/lib/gio/modules only through giomodule.cache
+    # (the gvfs stage installs under DESTDIR, where meson does not build it).
+    # Without libgvfsdbus.so there, no GIO program sees a disk before it is
+    # mounted.
+    gio-querymodules /usr/lib/gio/modules || exit 1; \
+    grep -q '^libgvfsdbus\.so: ' /usr/lib/gio/modules/giomodule.cache || { echo "giomodule.cache does not list libgvfsdbus.so" >&2; exit 1; }; \
+    grep -q '^libgioremote-volume-monitor\.so: ' /usr/lib/gio/modules/giomodule.cache || { echo "giomodule.cache does not list libgioremote-volume-monitor.so" >&2; exit 1; }; \
     for g in audio video render input bluetooth seat docker; do groupadd -f "$g"; done; \
     mkdir -p /var/lib/docker /var/lib/xkb; \
     # The selected session launcher lives in /usr/bin (NOT /usr/local): Kairos mounts /usr/local

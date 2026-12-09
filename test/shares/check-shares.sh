@@ -69,7 +69,7 @@ repo_mode() {
         grep -qx 'ntfs:ntfs3_defaults=uid=$UID,gid=$GID,windows_names' "$C/$opts"
     check "the mount options are in the [defaults] group" grep -qx '\[defaults\]' "$C/$opts"
     check "the desktop config is copied after udisks2's own mount_options.conf" sh -c "
-        u=\$(grep -n '^COPY --from=udisks2 /udisks2 /' Dockerfile | cut -d: -f1)
+        u=\$(sed -n '/^FROM \${BASE_IMAGE} AS desktop-default/,/^FROM /{/^COPY --from=udisks2 \/udisks2 \//=}' Dockerfile)
         c=\$(grep -n '^COPY --from=desktop-config / /' Dockerfile | cut -d: -f1)
         [ -n \"\$u\" ] && [ -n \"\$c\" ] && [ \"\$u\" -lt \"\$c\" ]"
     check "the server takes no udisks2 options" sh -c "! sed -n '/^FROM scratch AS server-config/,/^FROM /p' Dockerfile | grep -q udisks2"
