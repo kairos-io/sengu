@@ -187,6 +187,7 @@ type i3Node struct {
 	Type             string `json:"type"`
 	Name             string `json:"name"`
 	OutputName       string `json:"output"`
+	Layout           string `json:"layout"`
 	AppID            string `json:"app_id"`
 	PID              int    `json:"pid"`
 	Window           *int64 `json:"window"`
@@ -258,6 +259,9 @@ func windowsFromTree(data []byte) ([]Window, error) {
 			}
 		case "workspace":
 			ws = n.Name
+		}
+		if n.Layout == "dockarea" { // i3bar, polybar and other docks are not switchable
+			return
 		}
 		if n.isWindow() {
 			out = append(out, n.window(output, origin, ws))

@@ -70,6 +70,9 @@ func TestI3TreeToWindowsI3(t *testing.T) {
 		t.Fatalf("got %d windows, want 3 (docks and content cons are not windows): %+v", len(ws), ws)
 	}
 	m := byID(ws)
+	if _, ok := m["94000000000014"]; ok {
+		t.Error("i3bar dock client listed as a window")
+	}
 	if w := m["94000000000021"]; w.AppID != "XTerm" || w.Workspace != "1: dev" || !w.Focused || w.Output != "eDP-1" {
 		t.Errorf("tiled xterm: %+v", w)
 	}
