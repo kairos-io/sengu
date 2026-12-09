@@ -160,9 +160,11 @@ type daemon struct {
 	events  <-chan switcher.Event
 
 	// grab takes the keyboard for each session on i3 (nil elsewhere, or
-	// once its connection is lost); grabbing says it was asked to.
+	// once its connection is lost); grabbing says it was asked to,
+	// grabHeld that the live session holds it.
 	grab     *keyGrab
 	grabbing bool
+	grabHeld bool
 }
 
 // excluded are the app IDs the switcher never lists: itself and the
@@ -347,8 +349,11 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		}
 	case msgFocusOut:
 		// Another window took the keyboard while the switcher was
-		// open: the Alt release will not come here, so cancel.
-		if d.live() && m.w == d.win {
+		// open: the Alt release will not come here, so cancel. Not
+		// while the daemon holds the grab (i3): taking it sends the
+		// focused panel a FocusOut (mode NotifyGrab, which stock Gio
+		// does not tell apart), and the keys still come to the grab.
+		if d.live() && m.w == d.win && !d.grabHeld {
 			d.end()
 		}
 	case msgHover:
@@ -371,6 +376,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			fmt.Fprintln(os.Stderr, "sengu-switcher: could not take the keyboard: the panel reads the keys")
 			return
 		}
+		d.grabHeld = true
 		// Alt let go before the grab: the release went elsewhere.
 		d.apply(d.sess.FocusIn(m.altDown, d.now()))
 	case msgGrabKey:
@@ -385,7 +391,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		}
 	case msgGrabLost:
 		fmt.Fprintln(os.Stderr, "sengu-switcher: the keyboard grab's X connection is gone: the panel reads the keys")
-		d.grab, d.grabbing = nil, false
+		d.grab, d.grabbing, d.grabHeld = nil, false, false
 		return
 	case msgPicture:
 		if !d.pics.put(m.pic) {
@@ -592,5 +598,5 @@ func (d *daemon) stopGrab() {
 	if d.grab != nil && d.grabbing {
 		d.grab.stop()
 	}
-	d.grabbing = false
+	d.grabbing, d.grabHeld = false, false
 }

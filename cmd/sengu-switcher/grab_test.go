@@ -232,11 +232,6 @@ func TestGrabUngrabsOnEveryPath(t *testing.T) {
 			r.tick(t)
 			r.d.post(msg{kind: msgClick, sel: switcher.Selection{App: 2}})
 		}},
-		{"focus lost", func(t *testing.T, r *rig, x *fakeX, _ context.CancelFunc) {
-			w := r.tick(t)
-			cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.visible })
-			r.d.post(msg{kind: msgFocusOut, w: w})
-		}},
 		{"window gone", func(t *testing.T, r *rig, x *fakeX, _ context.CancelFunc) {
 			w := r.tick(t)
 			cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.visible })
@@ -314,4 +309,54 @@ func TestGrabLostFallsBackToWindow(t *testing.T) {
 	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.visible })
 	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
 	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+}
+
+// Alt+Tab held with Tab down past the quick tap: i3 maps and focuses the
+// panel, then frees the keyboard when Tab goes up, and taking the grab
+// sends the panel a FocusOut (NotifyGrab). The session goes on, and the
+// keys come from the grab.
+func TestGrabFocusOutKeepsSession(t *testing.T) {
+	x := newFakeX()
+	x.busy = -1 // i3's binding holds the keyboard while Tab is down
+	r, _ := newGrabRig(t, x, grabPatience)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.tick(t)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	r.d.post(msg{kind: msgFocusIn, w: w})
+	x.mu.Lock()
+	x.busy = 0 // Tab released
+	x.mu.Unlock()
+	waitFor(t, "the grab", x.isHeld)
+	r.d.post(msg{kind: msgFocusOut, w: w})
+	r.clk.add(60 * time.Millisecond)
+	x.keys <- press(xkTab)
+	cmdWhere(t, w, "the panel on the third app", func(c winCmd) bool {
+		return c.show && c.visible && c.view.sel == switcher.Selection{App: 2}
+	})
+	if w.isDropped() || !x.isHeld() {
+		t.Fatal("the grab's focus-out ended the session")
+	}
+	x.keys <- altRelease()
+	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
+	if got := r.be.focusedIDs(); !reflect.DeepEqual(got, []string{"n1"}) {
+		t.Fatalf("focused %v, want n1", got)
+	}
+	waitFor(t, "the keyboard given back", x.released)
+}
+
+// Without the grab (another program holds the keyboard), a focus-out
+// still cancels the session.
+func TestFocusOutWithoutGrabCancels(t *testing.T) {
+	x := newFakeX()
+	x.busy = -1
+	r, _ := newGrabRig(t, x, 30*time.Millisecond)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.tick(t)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.visible })
+	time.Sleep(60 * time.Millisecond) // the grab gives up
+	r.d.post(msg{kind: msgFocusOut, w: w})
+	waitFor(t, "the window closed", w.isDropped)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v", got)
+	}
 }
