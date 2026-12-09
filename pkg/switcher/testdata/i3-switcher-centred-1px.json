@@ -1,0 +1,90 @@
+{
+ "id": 0,
+ "type": "root",
+ "name": "root",
+ "rect": {
+  "x": 0,
+  "y": 0,
+  "width": 1280,
+  "height": 800
+ },
+ "nodes": [
+  {
+   "id": 1,
+   "type": "output",
+   "name": "Virtual-1",
+   "rect": {
+    "x": 0,
+    "y": 0,
+    "width": 1280,
+    "height": 800
+   },
+   "nodes": [
+    {
+     "id": 2,
+     "type": "con",
+     "name": "content",
+     "rect": {
+      "x": 0,
+      "y": 24,
+      "width": 1280,
+      "height": 776
+     },
+     "nodes": [
+      {
+       "id": 3,
+       "type": "workspace",
+       "name": "1",
+       "rect": {
+        "x": 0,
+        "y": 24,
+        "width": 1280,
+        "height": 776
+       },
+       "nodes": [],
+       "floating_nodes": [
+        {
+         "id": 239,
+         "type": "floating_con",
+         "name": null,
+         "rect": {
+          "x": 386,
+          "y": 198,
+          "width": 510,
+          "height": 426
+         },
+         "nodes": [
+          {
+           "id": 240,
+           "type": "con",
+           "name": "Sengu switcher",
+           "rect": {
+            "x": 0,
+            "y": 0,
+            "width": 510,
+            "height": 426
+           },
+           "window": 37748737,
+           "focused": true,
+           "window_properties": {
+            "class": "sengu-switcher",
+            "instance": "sengu-switcher",
+            "title": "Sengu switcher"
+           },
+           "nodes": [],
+           "floating_nodes": []
+          }
+         ],
+         "floating_nodes": []
+        }
+       ]
+      }
+     ],
+     "floating_nodes": []
+    }
+   ],
+   "floating_nodes": []
+  }
+ ],
+ "floating_nodes": []
+}

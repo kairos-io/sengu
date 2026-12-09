@@ -11,6 +11,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // i3 IPC message types (sway speaks the same protocol).
@@ -429,6 +430,16 @@ func eventFromMessage(typ uint32, payload []byte) (Event, bool) {
 // they are on. The class is matched whole (anchored, regexp metacharacters
 // and quotes escaped).
 func placeCommand(class string, w, h int) string {
+	return fmt.Sprintf("%sresize set %d px %d px, move position center", classCriteria(class), w, h)
+}
+
+// centerCommand centres the windows of the class, keeping their size.
+func centerCommand(class string) string {
+	return classCriteria(class) + "move position center"
+}
+
+// classCriteria is the i3 criteria that match an X11 class whole.
+func classCriteria(class string) string {
 	var b strings.Builder
 	for _, r := range class {
 		if strings.ContainsRune(`\.+*?()|[]{}^$"`, r) {
@@ -436,8 +447,7 @@ func placeCommand(class string, w, h int) string {
 		}
 		b.WriteRune(r)
 	}
-	crit := `[class="^` + b.String() + `$"] `
-	return fmt.Sprintf("%sresize set %d px %d px, move position center", crit, w, h)
+	return `[class="^` + b.String() + `$"] `
 }
 
 // PlaceWindow asks i3 at socket to give the floating windows of the X11
@@ -448,6 +458,133 @@ func placeCommand(class string, w, h int) string {
 // the centring uses the new size. For a floating window `resize set` sets
 // the container's rectangle (i3's floating_resize), which is the window's
 // when the border is 0 pixels and there is no title bar, as for this one.
+//
+// The window's own ConfigureRequest (Gio asks for its size and position
+// from its own X connection) can reach i3 after that command and put the
+// window back at its old top-left corner, so PlaceWindow then watches the
+// tree and sends `move position center` again until the window has stood
+// centred at that size for placeStable polls in a row, or placeDeadline
+// passes (it returns an error then). It returns nil at once if the window
+// is gone (the panel hid).
 func PlaceWindow(ctx context.Context, socket, class string, w, h int) error {
-	return (&i3Backend{socket: socket}).command(ctx, placeCommand(class, w, h))
+	return placeWindow(ctx, &i3Backend{socket: socket}, class, w, h, placeInterval, placeDeadline)
+}
+
+const (
+	placeInterval = 25 * time.Millisecond
+	placeDeadline = time.Second
+	placeStable   = 3
+	placeSlack    = 2 // px: i3 rounds the centre in whole pixels
+)
+
+func placeWindow(ctx context.Context, b *i3Backend, class string, w, h int, every, deadline time.Duration) error {
+	if err := b.command(ctx, placeCommand(class, w, h)); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, deadline)
+	defer cancel()
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	var seen bool
+	stable := 0
+	for {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && !(seen && stable >= placeStable) {
+				return fmt.Errorf("i3ipc: the %s window was not centred in %v", class, deadline)
+			}
+			return nil // a newer placement took over
+		case <-tick.C:
+		}
+		reply, err := b.request(ctx, i3GetTree, "")
+		if err != nil {
+			continue
+		}
+		st, err := placeStateFromTree(reply, class, w, h)
+		if err != nil {
+			continue
+		}
+		switch {
+		case !st.found && seen:
+			return nil // gone: the panel hid
+		case !st.found:
+			continue
+		}
+		seen = true
+		switch {
+		case st.sizeOK && st.centred:
+			if stable++; stable >= placeStable {
+				return nil
+			}
+		case st.sizeOK:
+			stable = 0
+			_ = b.command(ctx, centerCommand(class))
+		default:
+			stable = 0
+			_ = b.command(ctx, placeCommand(class, w, h))
+		}
+	}
+}
+
+// placeState is where a window of an X11 class stands in a GET_TREE reply.
+type placeState struct {
+	found   bool // a floating window of the class exists
+	sizeOK  bool // its size is w x h
+	centred bool // its centre is its workspace's centre, within placeSlack
+}
+
+// placeStateFromTree finds the floating container of the class (the
+// container holding a window of that class, or its own window properties)
+// and compares its rectangle with w x h and with the centre of its
+// workspace's rectangle, which is what `move position center` centres on
+// (i3's cmd_move_window_to_center: con_get_workspace(con)->rect).
+func placeStateFromTree(data []byte, class string, w, h int) (placeState, error) {
+	var root i3Node
+	if err := json.Unmarshal(data, &root); err != nil {
+		return placeState{}, fmt.Errorf("i3ipc: bad tree: %w", err)
+	}
+	var has func(n *i3Node) bool
+	has = func(n *i3Node) bool {
+		if p := n.WindowProperties; p != nil && p.Class == class {
+			return true
+		}
+		for _, c := range n.Nodes {
+			if has(c) {
+				return true
+			}
+		}
+		return false
+	}
+	var st placeState
+	var walk func(n *i3Node, ws *i3Node)
+	walk = func(n *i3Node, ws *i3Node) {
+		if n.Type == "workspace" {
+			ws = n
+		}
+		for _, f := range n.FloatingNodes {
+			if !st.found && ws != nil && has(f) {
+				st.found = true
+				r, wr := f.Rect, ws.Rect
+				st.sizeOK = r.Width == w && r.Height == h
+				dx := r.X + r.Width/2 - (wr.X + wr.Width/2)
+				dy := r.Y + r.Height/2 - (wr.Y + wr.Height/2)
+				st.centred = abs(dx) <= placeSlack && abs(dy) <= placeSlack
+			}
+		}
+		for _, c := range n.Nodes {
+			walk(c, ws)
+		}
+		for _, c := range n.FloatingNodes {
+			walk(c, ws)
+		}
+	}
+	walk(&root, nil)
+	return st, nil
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }

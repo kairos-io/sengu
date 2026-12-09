@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -276,12 +277,12 @@ func TestDetect(t *testing.T) {
 }
 
 func TestPlaceWindow(t *testing.T) {
-	sock, cmds := commandServer(t)
+	sock, cmds := scriptedServer(t, "i3-switcher-centred.json")
 	if err := PlaceWindow(context.Background(), sock, "sengu-switcher", 510, 426); err != nil {
 		t.Fatal(err)
 	}
 	// One list, size first; not "absolute": i3 centres on the window's output.
-	if got, want := <-cmds, `[class="^sengu-switcher$"] resize set 510 px 426 px, move position center`; got != want {
+	if got, want := drain(cmds), []string{`[class="^sengu-switcher$"] resize set 510 px 426 px, move position center`}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	if got := placeCommand(`a.b"c`, 1, 2); got != `[class="^a\.b\"c$"] resize set 1 px 2 px, move position center` {
@@ -296,5 +297,115 @@ func TestPlaceWindowFailure(t *testing.T) {
 	})
 	if err := PlaceWindow(context.Background(), sock, "x", 1, 1); err == nil {
 		t.Error("want an error")
+	}
+}
+
+func TestPlaceState(t *testing.T) {
+	for _, c := range []struct {
+		fixture string
+		want    placeState
+	}{
+		{"i3-switcher-off.json", placeState{found: true, sizeOK: true}},
+		{"i3-switcher-centred.json", placeState{found: true, sizeOK: true, centred: true}},
+		{"i3-switcher-centred-1px.json", placeState{found: true, sizeOK: true, centred: true}},
+		{"i3-switcher-oldsize.json", placeState{found: true, centred: true}},
+		{"i3-switcher-none.json", placeState{}},
+		{"i3-tree.json", placeState{}},
+	} {
+		got, err := placeStateFromTree(readFixture(t, c.fixture), "sengu-switcher", 510, 426)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %+v %v, want %+v", c.fixture, got, err, c.want)
+		}
+	}
+}
+
+// scriptedServer answers GET_TREE with the fixtures in turn (the last one
+// again and again) and records the commands.
+func scriptedServer(t *testing.T, trees ...string) (string, <-chan string) {
+	cmds := make(chan string, 64)
+	var mu sync.Mutex
+	n := 0
+	data := make([][]byte, len(trees))
+	for i, f := range trees {
+		data[i] = readFixture(t, f)
+	}
+	sock := fakeSocket(t, func(c net.Conn) {
+		typ, payload, err := i3Read(c)
+		if err != nil {
+			return
+		}
+		if typ == i3GetTree {
+			mu.Lock()
+			i := n
+			if n < len(data)-1 {
+				n++
+			}
+			mu.Unlock()
+			_ = i3Write(c, i3GetTree, data[i])
+			return
+		}
+		cmds <- string(payload)
+		_ = i3Write(c, i3RunCommand, []byte(`[{"success":true}]`))
+	})
+	return sock, cmds
+}
+
+func drain(cmds <-chan string) []string {
+	var out []string
+	for {
+		select {
+		case c := <-cmds:
+			out = append(out, c)
+		default:
+			return out
+		}
+	}
+}
+
+// Gio's own ConfigureRequest puts the window back after the first command:
+// the placer centres it again, then stops after three stable polls.
+func TestPlaceWindowRecentresAfterTheWindowsOwnRequest(t *testing.T) {
+	sock, cmds := scriptedServer(t, "i3-switcher-centred.json", "i3-switcher-off.json", "i3-switcher-centred.json")
+	err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		`[class="^sengu-switcher$"] resize set 510 px 426 px, move position center`,
+		`[class="^sengu-switcher$"] move position center`,
+	}
+	if got := drain(cmds); !reflect.DeepEqual(got, want) {
+		t.Errorf("commands:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestPlaceWindowWrongSizeSendsTheWholeCommandAgain(t *testing.T) {
+	sock, cmds := scriptedServer(t, "i3-switcher-oldsize.json", "i3-switcher-centred.json")
+	if err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	got := drain(cmds)
+	if len(got) != 2 || got[1] != got[0] {
+		t.Errorf("commands %q", got)
+	}
+}
+
+func TestPlaceWindowGoneEndsQuietly(t *testing.T) {
+	sock, _ := scriptedServer(t, "i3-switcher-off.json", "i3-switcher-none.json")
+	if err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 5*time.Second); err != nil {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestPlaceWindowDeadlineAndCancel(t *testing.T) {
+	sock, _ := scriptedServer(t, "i3-switcher-off.json")
+	err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "not centred") {
+		t.Errorf("deadline: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+	if err := placeWindow(ctx, &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 5*time.Second); err != nil {
+		t.Errorf("cancel: %v", err)
 	}
 }

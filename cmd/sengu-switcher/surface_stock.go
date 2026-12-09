@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"image"
 	"os"
-	"time"
+	"sync"
 
 	"gioui.org/app"
 	"gioui.org/io/key"
@@ -71,17 +71,31 @@ func fitWindow(w *app.Window, m unit.Metric, size image.Point, last *image.Point
 	placeWindow(size)
 }
 
+// placer is the one running placement: a newer fit cancels it.
+var placer struct {
+	sync.Mutex
+	cancel context.CancelFunc
+}
+
 // placeWindow tells i3 to size the window and centre it on its output in
-// one command list, which i3 runs in order on the same container, so the
-// centring uses the new size whenever i3 gets to Gio's own resize. It does
-// nothing outside an i3 session (on sway the compositor centres).
+// one command list, then keeps watching it until it stands centred, as
+// Gio's own resize request can reach i3 after that list and put the
+// window back at its old corner (switcher.PlaceWindow). One placement runs
+// at a time: a newer fit cancels the older. It does nothing outside an i3
+// session (on sway the compositor centres).
 func placeWindow(size image.Point) {
 	sock := i3Socket(os.Getenv)
 	if sock == "" {
 		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	placer.Lock()
+	if placer.cancel != nil {
+		placer.cancel()
+	}
+	placer.cancel = cancel
+	placer.Unlock()
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if err := switcher.PlaceWindow(ctx, sock, appID, size.X, size.Y); err != nil {
 			fmt.Fprintf(os.Stderr, "sengu-switcher: placing the window: %v\n", err)
