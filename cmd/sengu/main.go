@@ -93,6 +93,8 @@ Commands:
                     printers, users, disks, compatibility, about
   launcher [ACTION] Sengu Launcher, the app launcher; ACTION is toggle
                     (the default), show or hide
+  switcher [ACTION] Sengu Switcher, the Alt+Tab window switcher; ACTION is
+                    next (the default), previous, app-windows or hide
   help              this text
 
 Started by the desktop session and by systemd, not by hand:
@@ -200,6 +202,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdSystem(args, stderr)
 	case "launcher":
 		return cmdLauncher(args, stderr)
+	case "switcher":
+		return cmdSwitcher(args, stderr)
 	case "daemon":
 		return cmdDaemon(args, stderr)
 	case "efi-boot-entry":
