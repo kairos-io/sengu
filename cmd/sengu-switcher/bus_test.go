@@ -584,3 +584,77 @@ func TestNoWindowsMapsNothing(t *testing.T) {
 		t.Fatalf("commands %+v, want none", cs)
 	}
 }
+
+// The switcher's own window takes the focus under the open panel: the
+// order and the selection stay as they began, also for an app focused
+// before the daemon started (no focus event ever came for it) and also
+// after a later list read in which no listed window is focused.
+func TestOwnFocusKeepsOrder(t *testing.T) {
+	n := tw("n1", "org.gnome.Nautilus", "1", "DP-1")
+	f := tw("f1", "firefox", "1", "DP-1")
+	f.Focused = true
+	be := newFakeBackend(n, f, tw("t1", "foot", "1", "DP-1"))
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	first := cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	want := []string{"firefox", "org.gnome.Nautilus", "foot"}
+	if got := appIDs(first.view.apps); !reflect.DeepEqual(got, want) || first.view.sel != (switcher.Selection{App: 1}) {
+		t.Fatalf("begin: %v sel %+v", got, first.view.sel)
+	}
+	// The switcher now has the focus.
+	sw := tw("sw", appID, "1", "DP-1")
+	sw.Focused = true
+	f.Focused = false
+	be.mu.Lock()
+	be.ws = []switcher.Window{n, f, be.ws[2], sw}
+	lists := be.lists
+	be.mu.Unlock()
+	be.events <- switcher.Event{Kind: switcher.EvFocus, Window: sw}
+	time.Sleep(20 * time.Millisecond)
+	if got := be.listCount(); got != lists {
+		t.Fatalf("the switcher's own focus read the list again (%d reads, was %d)", got, lists)
+	}
+	// A later change that does read the list: no listed window is
+	// focused in it.
+	be.events <- switcher.Event{Kind: switcher.EvTitle, Window: n}
+	waitFor(t, "the list read", func() bool { return be.listCount() > lists })
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	c := cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	if got := appIDs(c.view.apps); !reflect.DeepEqual(got, want) || c.view.sel != (switcher.Selection{App: 1}) {
+		t.Fatalf("panel: %v sel %+v, want %v sel 1", got, c.view.sel, want)
+	}
+}
+
+// A window that closes under the open panel takes its picture with it:
+// the store drops it and the next frame no longer has it.
+func TestClosedWindowPictureDropped(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	be.pictures = make(chan switcher.Picture, 1)
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	be.pictures <- switcher.Picture{WindowID: "t1", Img: image.NewRGBA(image.Rect(0, 0, 4, 3)), At: r.clk.now()}
+	cmdWhere(t, w, "the picture", func(c winCmd) bool { return c.view.pics["t1"] != nil })
+	be.mu.Lock()
+	be.ws = []switcher.Window{be.ws[0], be.ws[1], be.ws[3]}
+	be.mu.Unlock()
+	n := len(w.commands())
+	be.events <- switcher.Event{Kind: switcher.EvClose, Window: switcher.Window{ID: "t1", AppID: "foot"}}
+	waitFor(t, "a redraw", func() bool { return len(w.commands()) > n })
+	if c, _ := w.last(); c.view.pics["t1"] != nil {
+		t.Fatal("the closed window's picture is still drawn")
+	}
+	// Nor is it in the store, for any later view.
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}})
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "second session", func() bool { c, _ := w.last(); return c.show })
+	if c, _ := w.last(); len(c.view.pics) != 0 {
+		t.Fatalf("pictures %v", c.view.pics)
+	}
+}

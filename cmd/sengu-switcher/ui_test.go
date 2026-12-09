@@ -380,3 +380,24 @@ func TestPictureStore(t *testing.T) {
 		t.Fatalf("a closed window's picture is kept: %v", got)
 	}
 }
+
+// A hide leaves the kept window holding no picture: not in its last view,
+// not in the UI's image cache.
+func TestHideForgetsPictures(t *testing.T) {
+	apps, looks := mockApps()
+	h := newHarness(t, apps, looks, switcher.Selection{App: 1})
+	pic := image.NewRGBA(image.Rect(0, 0, 8, 6))
+	h.pics = map[string]image.Image{"firefox-a": pic}
+	h.frames(1)
+	if _, ok := h.u.imgs[image.Image(pic)]; !ok {
+		t.Fatal("the drawn picture is not in the cache")
+	}
+	cur := winCmd{seq: 3, show: true, visible: true, view: view{apps: apps, pics: h.pics}}
+	forgetView(&cur, h.u, &h.ops)
+	if cur.view.pics != nil || cur.view.apps != nil || cur.show {
+		t.Fatalf("the view is kept: %+v", cur)
+	}
+	if len(h.u.imgs) != 0 || len(h.u.used) != 0 {
+		t.Fatalf("the image cache keeps %d images", len(h.u.imgs))
+	}
+}

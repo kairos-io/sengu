@@ -135,6 +135,14 @@ func NewUI(th *guikit.Theme, pal guikit.Palette, looks Looks) *UI {
 		imgs: map[image.Image]paint.ImageOp{}, used: map[image.Image]bool{}}
 }
 
+// Forget drops the images of the last frame: the pictures of windows
+// that may have closed since are no longer referenced (nor their GPU
+// copies, once the image ops go). The hidden window calls it on a hide.
+func (u *UI) Forget() {
+	clear(u.imgs)
+	clear(u.used)
+}
+
 // Panel is the panel's rectangle in the window, in pixels, after a frame.
 func (u *UI) Panel() image.Rectangle { return u.panel }
 

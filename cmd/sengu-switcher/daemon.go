@@ -149,10 +149,24 @@ type daemon struct {
 	events  <-chan switcher.Event
 }
 
+// excluded are the app IDs the switcher never lists: itself and the
+// launcher.
+var excluded = []string{appID, "sengu-launcher"}
+
+// isExcluded reports whether the switcher never lists this app ID.
+func isExcluded(id string) bool {
+	for _, x := range excluded {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
 func newDaemon(be switcher.Backend, h host) *daemon {
 	return &daemon{
 		be:    be,
-		model: switcher.NewModel([]string{appID, "sengu-launcher"}),
+		model: switcher.NewModel(excluded),
 		host:  h,
 		msgs:  make(chan msg, 256),
 		now:   time.Now,
@@ -223,6 +237,15 @@ func (d *daemon) relist() {
 	ids := map[string]bool{}
 	for _, w := range ws {
 		ids[w.ID] = true
+		// The desktop's focused window is the most recent one, also
+		// when no focus event for it came since the daemon started (a
+		// window focused before it). Without this stamp, the list read
+		// after the switcher's own window takes the focus (no listed
+		// window focused then) would move that app out of first place
+		// under the open panel.
+		if w.Focused && !isExcluded(w.AppID) {
+			d.model.Focused(w.ID, d.now())
+		}
 	}
 	// Pictures die with their window.
 	d.pics.keep(ids)
@@ -231,9 +254,20 @@ func (d *daemon) relist() {
 // event takes one desktop change, and the others already queued, then
 // reads the list once.
 func (d *daemon) event(e switcher.Event) {
+	changed := false
 	for {
-		if e.Kind == switcher.EvFocus && e.Window.ID != "" {
-			d.model.Focused(e.Window.ID, d.now())
+		switch {
+		case e.Kind == switcher.EvFocus && isExcluded(e.Window.AppID):
+			// The switcher's own window (or the launcher) took the
+			// focus: nothing listed changed, so the list is not read
+			// again under the open panel.
+		case e.Kind == switcher.EvFocus:
+			if e.Window.ID != "" {
+				d.model.Focused(e.Window.ID, d.now())
+			}
+			changed = true
+		default:
+			changed = true
 		}
 		select {
 		case next, ok := <-d.events:
@@ -246,6 +280,9 @@ func (d *daemon) event(e switcher.Event) {
 		default:
 		}
 		break
+	}
+	if !changed {
+		return
 	}
 	d.relist()
 	d.settle()

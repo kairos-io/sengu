@@ -118,7 +118,7 @@ func (h *gioHost) palette() guikit.Palette {
 
 // newWindow makes a window and starts its event loop.
 func (h *gioHost) newWindow(d *daemon) window {
-	gw := &gioWindow{w: new(app.Window), cmds: make(chan winCmd, 64)}
+	gw := &gioWindow{w: new(app.Window)}
 	h.current.Store(gw)
 	go gw.run(h, d)
 	return gw
@@ -128,19 +128,35 @@ func (h *gioHost) newWindow(d *daemon) window {
 // build it lives for the session: hiding unmaps it and the next Alt+Tab
 // maps it again. In the stock build each session makes one.
 type gioWindow struct {
-	w    *app.Window
-	cmds chan winCmd
+	w *app.Window
+	// mu guards next: the latest command, not yet taken. Each command
+	// is a whole view, so a newer one replaces an older one: no queue
+	// can reorder a hide and a show or keep old views (and their
+	// pictures) alive.
+	mu   sync.Mutex
+	next *winCmd
 	dead atomic.Bool
 }
 
-// post queues c and wakes the loop. It never blocks the daemon.
+// post hands c to the loop, replacing a command it has not taken yet,
+// and wakes it. It never blocks the daemon.
 func (gw *gioWindow) post(c winCmd) {
-	select {
-	case gw.cmds <- c:
-	default:
-		go func() { gw.cmds <- c }()
-	}
+	gw.mu.Lock()
+	gw.next = &c
+	gw.mu.Unlock()
 	gw.w.Invalidate()
+}
+
+// taken is the latest command, if any, and clears it.
+func (gw *gioWindow) taken() (winCmd, bool) {
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	if gw.next == nil {
+		return winCmd{}, false
+	}
+	c := *gw.next
+	gw.next = nil
+	return c, true
 }
 
 // drop closes the window. Perform waits on the driver, which may be the
@@ -181,6 +197,7 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		d.post(msg{kind: msgAck, w: gw, seq: c.seq})
 		if !c.show {
 			have, focused = false, false
+			forgetView(&cur, u, &ops)
 			if mapped && canHide(w) {
 				setVisible(w, false)
 				mapped = false
@@ -200,14 +217,8 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 	}
 	for {
 		e := w.Event()
-	drain:
-		for {
-			select {
-			case c := <-gw.cmds:
-				take(c)
-			default:
-				break drain
-			}
+		if c, ok := gw.taken(); ok {
+			take(c)
 		}
 		if !started {
 			started = true
@@ -277,4 +288,13 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 			e.Frame(gtx.Ops)
 		}
 	}
+}
+
+// forgetView is a hide's cleanup in the kept window: it keeps nothing of
+// the session, above all no window's picture (the view, the UI's image
+// cache and the last frame's ops all hold them).
+func forgetView(cur *winCmd, u *UI, ops *op.Ops) {
+	*cur = winCmd{}
+	u.Forget()
+	ops.Reset()
 }
