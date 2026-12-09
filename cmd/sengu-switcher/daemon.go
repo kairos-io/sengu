@@ -392,8 +392,10 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		// while the daemon holds the grab (i3): taking it sends the
 		// focused panel a FocusOut (mode NotifyGrab, which stock Gio
 		// does not tell apart), and the keys still come to the grab.
+		// Focus went elsewhere on purpose (a click, a new window, the
+		// compositor): the daemon does not take it back.
 		if d.live() && m.w == d.win && !d.grabHeld {
-			d.end()
+			d.end(false)
 		}
 	case msgHover:
 		if d.live() && d.visible {
@@ -562,7 +564,7 @@ func (d *daemon) find(id string) (switcher.Window, bool) {
 func (d *daemon) settle() {
 	switch {
 	case d.sess != nil && d.sess.Done():
-		d.end()
+		d.end(true)
 	case d.live() && d.shown:
 		d.redraw()
 	}
@@ -613,12 +615,14 @@ func (d *daemon) redraw() {
 
 // end closes the session and hides the window: unmapped and kept where
 // the driver can map it again, closed otherwise.
-func (d *daemon) end() {
+func (d *daemon) end(restore bool) {
 	d.sess = nil
 	d.visible = false
 	d.snaps.PanelHidden()
 	d.stopGrab()
-	d.scheduleRestore()
+	if restore {
+		d.scheduleRestore()
+	}
 	if d.win == nil || !d.shown {
 		d.shown = false
 		return
@@ -634,8 +638,8 @@ func (d *daemon) end() {
 }
 
 // scheduleRestore is the one helper every cancel path goes through (Esc,
-// the bus's Hide, the window losing the keyboard or being closed by the
-// compositor, the window's death, a session left with nothing to focus).
+// the bus's Hide, the window's death, a session left with nothing to
+// focus). The window losing the keyboard does not: focus moved on purpose.
 // A session that focused a window does not restore. Otherwise, once the
 // window is hidden, the window focused when the session began gets the
 // focus again: niri, unlike sway, gives it to another window when the

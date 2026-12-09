@@ -728,7 +728,6 @@ func TestCancelFocusesTheWindowFocusedBefore(t *testing.T) {
 	}{
 		{"Esc", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyEsc}}) }},
 		{"bus Hide", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgHide}) }},
-		{"window lost the keyboard", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgFocusOut, w: w}) }},
 		{"window gone", func(r *rig, w *fakeWindow) { r.d.post(msg{kind: msgGone, w: w}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -840,6 +839,22 @@ func TestCancelRestoreSkipsWhenANewSessionBegan(t *testing.T) {
 		}
 		return n >= 2
 	})
+	r.tm.fire(restoreDelay)
+	time.Sleep(50 * time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v, want nothing", got)
+	}
+}
+
+// The panel losing the keyboard means focus moved on purpose (a click, a
+// new window, the compositor): the daemon takes nothing back.
+func TestFocusOutDoesNotRestore(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.d.post(msg{kind: msgFocusOut, w: w})
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
 	r.tm.fire(restoreDelay)
 	time.Sleep(50 * time.Millisecond)
 	if got := r.be.focusedIDs(); len(got) != 0 {
