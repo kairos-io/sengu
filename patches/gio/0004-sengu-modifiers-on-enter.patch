@@ -1,0 +1,357 @@
+Sengu: tell a window that Alt was let go before it got the keyboard, and
+name the key above Tab "`" on every layout, on Wayland.
+
+Upstream: gioui.org v0.10.3, package app. Applied after
+0003-sengu-swap-interval-when-current.patch, in the Docker stage that
+patches Gio (see patches/gio/README.md). Written for Sengu's window
+switcher (cmd/sengu-switcher, Alt+Tab); the launcher links the same
+patched Gio and reads neither key.
+
+What:
+- app/os_wayland.go: gio_onKeyboardEnter marks the seat (senguEntered);
+  the wl_keyboard.modifiers event that follows the enter (the protocol
+  sends one after every enter) updates the xkb state as before, then, if
+  Alt is not down in it, the focused window gets
+  key.Event{Name: key.NameAlt, State: key.Release}. A modifiers event
+  that does not follow an enter changes nothing: the Alt key's own key
+  event carries that release. Leave clears the mark.
+- app/os_wayland.go: a key event of xkb keycode 49 (evdev KEY_GRAVE, the
+  key above Tab) is named "`", whatever its keysym on the layout: the
+  key.Event Gio made from the keysym is renamed, or one is added when the
+  keysym has no Gio name. Key repeat does the same. The key.EditEvent
+  (the text typed) is unchanged.
+- app/os_wayland_sengu_keys_test.go (new): TestModifiersOnEnterSynthesizesAltRelease
+  and TestKeyAboveTabIsGraveOnEveryLayout drive the wl_keyboard callbacks
+  with a real xkb state (a small keymap in the test) and no compositor.
+
+Why the Alt release: Alt+Tab is the compositor's binding, so the
+switcher's window is mapped while Alt is held and gets the keyboard a
+few milliseconds later. When Alt is let go in between, the release goes
+to the window that had the keyboard then, and stock Gio gives a window
+no modifier state on enter, so the switcher never learns it: its panel
+stayed open instead of switching. Sending the release, not a new API,
+keeps the switcher's one path (an Alt release commits) for both cases.
+
+Why the key above Tab: the switcher's Alt+` means that key (the design
+note's call, as macOS does it; sway and i3 bind it as keycode 49), but
+Gio names a key by its keysym: \ on Italian, nothing at all for º on
+Spanish (convertKeysym names only ASCII), nothing for a dead key. Gio's
+key.Event has no keycode field, and adding one would touch every
+backend, so this renames that one key on Wayland; the X11 build (i3)
+takes stock Gio and the switcher's own keyboard grab, which reads
+keycodes.
+
+Re-check on every Gio bump: drop the Alt part if upstream gives modifier
+state on enter, the keycode part if key.Event gets a keycode.
+
+diff -ruN a/app/os_wayland.go b/app/os_wayland.go
+--- a/app/os_wayland.go
++++ b/app/os_wayland.go
+@@ -125,6 +125,10 @@
+ 	keyboardFocus *window
+ 	touchFoci     map[C.int32_t]*window
+ 
++	// senguEntered: a keyboard enter came and the modifiers event that
++	// follows it has not (see senguModifiersOnEnter).
++	senguEntered bool
++
+ 	// Clipboard support.
+ 	dataDev *C.struct_wl_data_device
+ 	// offers is a map from active wl_data_offers to
+@@ -1374,6 +1378,7 @@
+ 	s.serial = serial
+ 	w := callbackLoad(unsafe.Pointer(surf)).(*window)
+ 	s.keyboardFocus = w
++	s.senguEntered = true
+ 	s.disp.repeat.Stop(0)
+ 	w.config.Focused = true
+ 	w.ProcessEvent(ConfigEvent{Config: w.config})
+@@ -1383,6 +1388,7 @@
+ func gio_onKeyboardLeave(data unsafe.Pointer, keyboard *C.struct_wl_keyboard, serial C.uint32_t, surf *C.struct_wl_surface) {
+ 	s := callbackLoad(data).(*wlSeat)
+ 	s.serial = serial
++	s.senguEntered = false
+ 	s.disp.repeat.Stop(0)
+ 	w := s.keyboardFocus
+ 	w.config.Focused = false
+@@ -1400,6 +1406,7 @@
+ 	kc := mapXKBKeycode(uint32(keyCode))
+ 	ks := mapXKBKeyState(uint32(state))
+ 	_, events := w.disp.xkb.DispatchKey(kc, ks)
++	events = senguKeyAboveTab(kc, ks, w.disp.xkb.Modifiers(), events)
+ 	for _, e := range events {
+ 		if ee, ok := e.(key.EditEvent); ok {
+ 			w.w.EditorInsert(ee.Text)
+@@ -1415,6 +1422,29 @@
+ 	}
+ }
+ 
++// senguKeycodeAboveTab is the xkb keycode of the key above Tab: evdev
++// KEY_GRAVE (41) plus 8.
++const senguKeycodeAboveTab = 49
++
++// senguKeyAboveTab names the key above Tab "`" on every layout, by its
++// keycode: Sengu's window switcher (Alt+`) means that key, and the
++// layout's own symbol there is \ (it), º (es, which convertKeysym does
++// not name, so no key.Event at all) or a dead key. Only the key.Event's
++// name changes; the text it types (key.EditEvent) stays the layout's.
++func senguKeyAboveTab(kc uint32, state key.State, mods key.Modifiers, events []event.Event) []event.Event {
++	if kc != senguKeycodeAboveTab {
++		return events
++	}
++	for i, e := range events {
++		if ke, ok := e.(key.Event); ok {
++			ke.Name = "`"
++			events[i] = ke
++			return events
++		}
++	}
++	return append([]event.Event{key.Event{Name: "`", Modifiers: mods, State: state}}, events...)
++}
++
+ func mapXKBKeycode(keyCode uint32) uint32 {
+ 	// According to the xkb_v1 spec: "to determine the xkb keycode, clients must add 8 to the key event keycode."
+ 	return keyCode + 8
+@@ -1495,6 +1525,7 @@
+ 			break
+ 		}
+ 		_, events := d.xkb.DispatchKey(r.key, key.Press)
++		events = senguKeyAboveTab(r.key, key.Press, d.xkb.Modifiers(), events)
+ 		for _, e := range events {
+ 			if ee, ok := e.(key.EditEvent); ok {
+ 				r.win.w.EditorInsert(ee.Text)
+@@ -1730,6 +1761,27 @@
+ 		return
+ 	}
+ 	d.xkb.UpdateMask(uint32(depressed), uint32(latched), uint32(locked), uint32(group), uint32(group), uint32(group))
++	s.senguModifiersOnEnter()
++}
++
++// senguModifiersOnEnter runs after the modifiers event: when it is the one
++// a keyboard enter is followed by, and it shows Alt up, the focused window
++// gets an Alt release key.Event. A window that gets the keyboard while an
++// Alt-held binding is in progress (Sengu's switcher, mapped by Alt+Tab)
++// otherwise never learns that Alt was let go before the enter: the release
++// went to the window that had the keyboard then.
++func (s *wlSeat) senguModifiersOnEnter() {
++	entered := s.senguEntered
++	s.senguEntered = false
++	w := s.keyboardFocus
++	if !entered || w == nil || s.disp.xkb == nil {
++		return
++	}
++	mods := s.disp.xkb.Modifiers()
++	if mods&key.ModAlt != 0 {
++		return
++	}
++	w.ProcessEvent(key.Event{Name: key.NameAlt, Modifiers: mods, State: key.Release})
+ }
+ 
+ //export gio_onKeyboardRepeatInfo
+diff -ruN a/app/os_wayland_sengu_keys_test.go b/app/os_wayland_sengu_keys_test.go
+--- /dev/null
++++ b/app/os_wayland_sengu_keys_test.go
+@@ -0,0 +1,203 @@
++// SPDX-License-Identifier: Unlicense OR MIT
++
++//go:build ((linux && !android) || freebsd) && !nowayland
++
++package app
++
++// Sengu: tests of patches/gio/0004-sengu-modifiers-on-enter.patch. They
++// drive the wl_keyboard callbacks as libwayland would, with a real xkb
++// state and no compositor.
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"testing"
++	"unsafe"
++
++	"gioui.org/app/internal/xkb"
++	"gioui.org/io/event"
++	"gioui.org/io/key"
++	"gioui.org/op"
++	"gioui.org/widget"
++)
++
++// senguKeymap is a small keymap: Tab, left Alt on Mod1, and the key above
++// Tab (<TLDE>, xkb keycode 49) with the given keysyms.
++func senguKeymap(tlde string) string {
++	return fmt.Sprintf(`xkb_keymap {
++xkb_keycodes "sengu" {
++	minimum = 8;
++	maximum = 255;
++	<TLDE> = 49;
++	<TAB> = 23;
++	<LALT> = 64;
++};
++xkb_types "sengu" {
++	type "ONE_LEVEL" {
++		modifiers = none;
++		level_name[Level1] = "Any";
++	};
++	type "TWO_LEVEL" {
++		modifiers = Shift;
++		map[Shift] = Level2;
++		level_name[Level1] = "Base";
++		level_name[Level2] = "Shift";
++	};
++	type "ALPHABETIC" {
++		modifiers = Shift+Lock;
++		map[Shift] = Level2;
++		map[Lock] = Level2;
++		level_name[Level1] = "Base";
++		level_name[Level2] = "Caps";
++	};
++};
++xkb_compatibility "sengu" {
++	interpret Alt_L {
++		action = SetMods(modifiers = modMapMods);
++	};
++};
++xkb_symbols "sengu" {
++	key <TLDE> { [ %s ] };
++	key <TAB> { [ Tab, ISO_Left_Tab ] };
++	key <LALT> { [ Alt_L ] };
++	modifier_map Mod1 { <LALT> };
++};
++};
++`, tlde)
++}
++
++// Wayland's wl_keyboard values, as the callbacks get them.
++const (
++	senguModsNone      = 0
++	senguModsAlt       = 1 << 3 // Mod1, the fourth real modifier
++	senguEvdevKeyGrave = 41
++	senguKeyPressed    = 1
++)
++
++// senguSeat is a seat whose keyboard focus is a window with no driver,
++// its xkb state loaded from keymap, and a key filter on that window that
++// takes every key the switcher reads.
++type senguSeat struct {
++	seat *wlSeat
++	win  *Window
++	data unsafe.Pointer
++}
++
++func newSenguSeat(t *testing.T, keymap string) *senguSeat {
++	t.Helper()
++	x, err := xkb.New()
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(x.Destroy)
++	path := filepath.Join(t.TempDir(), "keymap")
++	if err := os.WriteFile(path, append([]byte(keymap), 0), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	// The format is WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1; the size counts the
++	// terminating NUL, as the compositor's does.
++	if err := x.LoadKeymap(1, int(f.Fd()), len(keymap)+1); err != nil {
++		t.Fatal(err)
++	}
++	d := &wlDisplay{xkb: x}
++	s := &wlSeat{disp: d}
++	d.seat = s
++	win := new(Window)
++	win.decorations.Decorations = new(widget.Decorations)
++	w := &window{w: &callbacks{w: win}, disp: d}
++	// Callbacks find the seat by their data pointer and the window by its
++	// wl_surface: the test's surface is nil.
++	data := unsafe.Pointer(s)
++	callbackStore(data, s)
++	callbackStore(nil, w)
++	t.Cleanup(func() {
++		callbackDelete(data)
++		callbackDelete(nil)
++	})
++	ss := &senguSeat{seat: s, win: win, data: data}
++	ss.events() // registers the filters
++	return ss
++}
++
++// events are the key events the window has for its filters; reading them
++// also registers the filters for the next events, as a frame does.
++func (ss *senguSeat) events() []key.Event {
++	anyMods := key.ModAlt | key.ModShift | key.ModCtrl | key.ModSuper
++	fs := []event.Filter{
++		key.Filter{Name: key.NameAlt, Optional: anyMods},
++		key.Filter{Name: key.NameTab, Optional: anyMods},
++		key.Filter{Name: "`", Optional: anyMods},
++	}
++	src := ss.win.queue.Source()
++	var got []key.Event
++	for {
++		e, ok := src.Event(fs...)
++		if !ok {
++			break
++		}
++		if ke, ok := e.(key.Event); ok {
++			got = append(got, ke)
++		}
++	}
++	ss.win.queue.Frame(new(op.Ops))
++	return got
++}
++
++func TestModifiersOnEnterSynthesizesAltRelease(t *testing.T) {
++	ss := newSenguSeat(t, senguKeymap("grave, asciitilde"))
++
++	// Alt+Tab was pressed while another window had the keyboard, and Alt
++	// was let go before the switcher's window got it: the enter's
++	// modifiers show Alt up.
++	gio_onKeyboardEnter(ss.data, nil, 1, nil, nil)
++	gio_onKeyboardModifiers(ss.data, nil, 1, senguModsNone, 0, 0, 0)
++	got := ss.events()
++	want := key.Event{Name: key.NameAlt, State: key.Release}
++	if len(got) != 1 || got[0] != want {
++		t.Fatalf("enter with Alt up: events %v, want [%v]", got, want)
++	}
++	gio_onKeyboardLeave(ss.data, nil, 2, nil)
++
++	// Alt still held at the enter: nothing, the real release comes later
++	// as a key event.
++	gio_onKeyboardEnter(ss.data, nil, 3, nil, nil)
++	gio_onKeyboardModifiers(ss.data, nil, 3, senguModsAlt, 0, 0, 0)
++	if got := ss.events(); len(got) != 0 {
++		t.Fatalf("enter with Alt down: events %v, want none", got)
++	}
++
++	// A later modifiers event, not an enter's, makes no release: the key
++	// event of the Alt key does.
++	gio_onKeyboardModifiers(ss.data, nil, 4, senguModsNone, 0, 0, 0)
++	if got := ss.events(); len(got) != 0 {
++		t.Fatalf("modifiers after the enter: events %v, want none", got)
++	}
++}
++
++func TestKeyAboveTabIsGraveOnEveryLayout(t *testing.T) {
++	for _, tc := range []struct{ layout, syms string }{
++		{"us", "grave, asciitilde"},
++		{"it", "backslash, bar"},
++		{"es", "masculine, ordfeminine"},
++		{"dead grave", "dead_grave, dead_tilde"},
++	} {
++		t.Run(tc.layout, func(t *testing.T) {
++			ss := newSenguSeat(t, senguKeymap(tc.syms))
++			gio_onKeyboardEnter(ss.data, nil, 1, nil, nil)
++			gio_onKeyboardModifiers(ss.data, nil, 1, senguModsAlt, 0, 0, 0)
++			ss.events()
++			gio_onKeyboardKey(ss.data, nil, 2, 0, senguEvdevKeyGrave, senguKeyPressed)
++			got := ss.events()
++			want := key.Event{Name: "`", Modifiers: key.ModAlt, State: key.Press}
++			if len(got) != 1 || got[0] != want {
++				t.Fatalf("Alt+the key above Tab on %s: events %v, want [%v]", tc.layout, got, want)
++			}
++		})
++	}
++}

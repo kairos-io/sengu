@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -75,6 +76,15 @@ func main() {
 		os.Exit(0)
 	}
 	d.host = newGioHost(session)
+	if !persistentWindow {
+		// i3: the daemon takes the keyboard for each session (grab.go).
+		switch x, err := openXConn(os.Getenv); {
+		case err == nil:
+			d.grab = newKeyGrab(x, d.post)
+		case !errors.Is(err, errNoGrab):
+			fmt.Fprintf(os.Stderr, "sengu-switcher: %v: the panel reads the keys\n", err)
+		}
+	}
 	go d.run(context.Background())
 	app.Main()
 }
@@ -251,8 +261,11 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 			if !have {
 				continue
 			}
-			// Stock Gio gives no modifier state with the keyboard, so
-			// the focus-in cannot tell whether Alt is still held.
+			// Gio gives no modifier state with the keyboard, so the
+			// focus-in cannot tell whether Alt is still held. The
+			// patched Wayland build (0004) sends an Alt release key
+			// event after the focus-in when Alt was already up; on i3
+			// the daemon's keyboard grab reads Alt itself.
 			if e.Config.Focused && !focused {
 				focused = true
 				d.post(msg{kind: msgFocusIn, w: gw})

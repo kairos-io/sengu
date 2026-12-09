@@ -234,6 +234,9 @@ type rig struct {
 	h   *fakeHost
 	tm  *timers
 	clk *fakeClock
+	// grab is the daemon's keyboard grab (newGrabRig), kept here so the
+	// test reads it without racing the daemon's loop.
+	grab *keyGrab
 }
 
 // newRig runs a daemon over be with fake windows and a fake clock: the

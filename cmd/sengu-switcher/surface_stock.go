@@ -6,6 +6,7 @@ import (
 	"image"
 
 	"gioui.org/app"
+	"gioui.org/io/key"
 	"gioui.org/unit"
 )
 
@@ -31,6 +32,14 @@ func setInputRegion(w *app.Window, r image.Rectangle) {}
 // Stock Gio can neither unmap a window nor draw a clear one, so the window
 // is made when the panel's first frame is due and closed at the end.
 const persistentWindow = false
+
+// aboveTab are the names stock Gio gives the key above Tab on the shipped
+// layouts: ` (us and most others), \ (it), and their shifted symbols.
+// Stock Gio names a key by its symbol, not its hardware code, and gives no
+// name to a symbol outside ASCII (es: º). On i3 the daemon's keyboard grab
+// (x11grab.go) reads the keycode instead; these names are for the window,
+// when the grab could not be taken.
+var aboveTab = []key.Name{"`", "~", "\\", "|"}
 
 // canHide reports whether w can be unmapped instead of closed: never with
 // stock Gio.

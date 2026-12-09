@@ -40,6 +40,8 @@ const pictureW = 2 * cardW
 //     pointer picks, acks and its end; the daemon hands it a view, a
 //     snapshot of the session it draws without reading the session.
 //   - timers (the quick-tap tick, the wedge watchdog) post when they fire.
+//   - on i3, the keyboard grab's goroutine (grab.go) posts msgGrab,
+//     msgGrabKey and msgGrabLost; the loop starts and stops it.
 
 type msgKind int
 
@@ -72,6 +74,13 @@ const (
 	msgGone
 	// msgSubscribe: subscribe to the backend's events again.
 	msgSubscribe
+	// msgGrab: the keyboard grab of session sess was taken (grabbed,
+	// with Alt's state then) or could not be.
+	msgGrab
+	// msgGrabKey: a key read from the grab of session sess.
+	msgGrabKey
+	// msgGrabLost: the grab's X connection is gone.
+	msgGrabLost
 )
 
 type msg struct {
@@ -85,6 +94,8 @@ type msg struct {
 	w        window
 	seq      uint64
 	sess     uint64
+	grabbed  bool
+	xkey     xKey
 }
 
 // view is what the window draws: a snapshot taken on the daemon's loop.
@@ -147,6 +158,11 @@ type daemon struct {
 	acked   uint64 // the last command the current window took
 	pics    *pictureStore
 	events  <-chan switcher.Event
+
+	// grab takes the keyboard for each session on i3 (nil elsewhere, or
+	// once its connection is lost); grabbing says it was asked to.
+	grab     *keyGrab
+	grabbing bool
 }
 
 // excluded are the app IDs the switcher never lists: itself and the
@@ -183,6 +199,11 @@ func (d *daemon) run(ctx context.Context) {
 	d.subscribe(ctx)
 	d.relist()
 	d.prewarm()
+	defer func() {
+		if d.grab != nil {
+			d.grab.close()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -338,6 +359,34 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		if d.live() && d.visible {
 			d.apply(d.sess.Pick(m.sel))
 		}
+	case msgGrab:
+		if m.sess != d.sessGen || !d.live() {
+			// A session that already ended: its stop is queued behind
+			// the grab and gives the keyboard back.
+			return
+		}
+		if !m.grabbed {
+			// Another program holds the keyboard: the window reads the
+			// keys, as on the other desktops.
+			fmt.Fprintln(os.Stderr, "sengu-switcher: could not take the keyboard: the panel reads the keys")
+			return
+		}
+		// Alt let go before the grab: the release went elsewhere.
+		d.apply(d.sess.FocusIn(m.altDown, d.now()))
+	case msgGrabKey:
+		if m.sess != d.sessGen || !d.live() {
+			return
+		}
+		for _, k := range xKeysOf(m.xkey) {
+			if !d.live() {
+				break
+			}
+			d.apply(d.sess.Key(k, d.now()))
+		}
+	case msgGrabLost:
+		fmt.Fprintln(os.Stderr, "sengu-switcher: the keyboard grab's X connection is gone: the panel reads the keys")
+		d.grab, d.grabbing = nil, false
+		return
 	case msgPicture:
 		if !d.pics.put(m.pic) {
 			return
@@ -366,6 +415,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			// the Alt release now.
 			d.sess = nil
 			d.visible = false
+			d.stopGrab()
 		}
 		d.prewarm()
 		return
@@ -386,6 +436,10 @@ func (d *daemon) begin(kind switcher.BeginKind) {
 	d.sessGen++
 	gen := d.sessGen
 	d.after(switcher.QuickTap, func() { d.post(msg{kind: msgTick, sess: gen}) })
+	if d.grab != nil {
+		d.grabbing = true
+		d.grab.start(gen)
+	}
 	d.capture()
 	if d.earlyMap {
 		d.show(false)
@@ -517,6 +571,7 @@ func (d *daemon) redraw() {
 func (d *daemon) end() {
 	d.sess = nil
 	d.visible = false
+	d.stopGrab()
 	if d.win == nil || !d.shown {
 		d.shown = false
 		return
@@ -529,4 +584,13 @@ func (d *daemon) end() {
 	}
 	d.win.drop()
 	d.win = nil
+}
+
+// stopGrab gives the keyboard back, if a session took it. Every end of a
+// session comes here: a commit, a cancel, a focus loss, the window's end.
+func (d *daemon) stopGrab() {
+	if d.grab != nil && d.grabbing {
+		d.grab.stop()
+	}
+	d.grabbing = false
 }

@@ -16,12 +16,8 @@ import (
 // anyMods is every modifier: Alt is down, Shift may be.
 const anyMods = key.ModAlt | key.ModShift | key.ModCtrl | key.ModSuper | key.ModCommand
 
-// aboveTab are the names Gio gives the key above Tab on the shipped
-// layouts: ` (us and most others), \ (it), and their shifted symbols.
-// Gio reports a key by its symbol, not its hardware code, and gives no
-// name to a symbol outside ASCII (es: º), so those layouts need the
-// keycode from the compositor's binding; see the design note.
-var aboveTab = []key.Name{"`", "~", "\\", "|"}
+// The key above Tab: its names are aboveTab, in surface_sengugio.go and
+// surface_stock.go.
 
 // keyOf maps a Gio key event to the switcher's key; ok is false for a
 // key the switcher does not take. Only presses count, and Alt's release.

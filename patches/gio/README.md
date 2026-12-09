@@ -1,15 +1,23 @@
 # Gio patches
 
-Sengu's changes to Gio (`gioui.org`), for `cmd/sengu-launcher` only. They are
-made against **gioui.org v0.10.3**, the version `go.mod` pins.
+Sengu's changes to Gio (`gioui.org`), for the Wayland builds of
+`cmd/sengu-launcher` and `cmd/sengu-switcher` only. They are made against
+**gioui.org v0.10.3**, the version `go.mod` pins.
 
-The repository's `go.mod` stays on stock Gio. The launcher's Docker build
+The repository's `go.mod` stays on stock Gio. The Dockerfile's `gio-patched`
 stage copies `$(go env GOMODCACHE)/gioui.org@v0.10.3` to `/gio`, applies each
-patch in name order with `patch -d /gio -p1`, runs
-`go mod edit -replace gioui.org=/gio` inside the stage and builds with
+patch in name order with `patch -d /gio -p1` and runs the patches' own tests
+(`go test -modfile=<a copy of go.mod with the replace> gioui.org/app`). A
+program's stage takes `COPY --from=gio-patched /gio /gio`, runs
+`go mod edit -replace gioui.org=/gio` inside that stage only and builds with
 `-tags sengugio,nox11,novulkan`. Everything else (Sengu System, Welcome, the
-installer, CI, the launcher's tests and its X11 build for i3) uses stock Gio;
-the launcher builds there through `cmd/sengu-launcher/surface_stock.go`.
+installer, CI, the launcher's and the switcher's tests and their X11 builds
+for i3) uses stock Gio; they build there through `surface_stock.go`.
+
+To run the patches' tests by hand: apply them to a copy as above, then
+`go test -modfile=/tmp/gio.mod -tags nox11,novulkan gioui.org/app` with
+`/tmp/gio.mod` a copy of `go.mod` given the replace (cgo, xkbcommon, EGL
+and Wayland headers).
 
 - `0001-sengu-transparent-window.patch`: `app.Transparent()` and
   `(*app.Window).SetInputRegion` on Wayland (an alpha EGL config, a
@@ -46,5 +54,20 @@ the launcher builds there through `cmd/sengu-launcher/surface_stock.go`.
   never fires, and the first swap after the next map blocked forever on
   COSMIC. An upstream Gio bug, worth reporting.
 
+- `0004-sengu-modifiers-on-enter.patch`: on a keyboard enter, the
+  `wl_keyboard.modifiers` event that follows it is compared with Alt: when
+  Alt is up, the window gets an Alt release `key.Event`. Alt+Tab is the
+  compositor's binding, so the switcher's window gets the keyboard while
+  Alt is held, a few milliseconds later; a release in between went to the
+  window that had the keyboard, and the switcher's panel stayed open. The
+  same patch names the key above Tab (xkb keycode 49, evdev `KEY_GRAVE`)
+  `` ` `` on every layout (`\` on Italian, `º` on Spanish, a dead key), so
+  the switcher's Alt+` matches it by hardware code; the text the key types
+  does not change. Tests: `app/os_wayland_sengu_keys_test.go`
+  (`TestModifiersOnEnterSynthesizesAltRelease`,
+  `TestKeyAboveTabIsGraveOnEveryLayout`). The X11 build (i3) has neither:
+  the switcher's daemon grabs the keyboard there and reads keycodes itself
+  (`cmd/sengu-switcher/grab.go`).
+
 Re-check on every Gio bump; Renovate PRs for gioui.org must rebuild the
-launcher stage.
+`gio-patched` stage.

@@ -32,23 +32,34 @@ if [ "${1:-}" = --repo ]; then
         'grep -qxF "FROM launcher-\${DESKTOP} AS launcher" Dockerfile'
     check "Dockerfile: desktop-default copies the launcher stage" \
         "grep -qx 'COPY --from=launcher / /' Dockerfile"
-    for p in pkg/launcher pkg/flatpak patches/gio cmd/sengu-launcher; do
+    for p in pkg/launcher pkg/flatpak cmd/sengu-launcher; do
         check "launcher-build copies $p" "$stage | grep -q '^COPY $p/ $p/\$'"
     done
+    # The patched Gio is the gio-patched stage's, shared with the switcher.
+    gio="awk '/^FROM / { on = (\$NF == \"gio-patched\") } on' Dockerfile"
+    check "Dockerfile: gio-patched is built FROM welcome-build" \
+        "grep -qx 'FROM welcome-build AS gio-patched' Dockerfile"
+    check "gio-patched copies patches/gio" "$gio | grep -q '^COPY patches/gio/ patches/gio/\$'"
+    check "gio-patched runs the patches' tests on the patched copy" \
+        "$gio | grep -q 'go test -modfile=/tmp/gio-patched.mod' && $gio | grep -q 'TestModifiersOnEnter'"
+    check "launcher-build takes gio-patched's /gio" \
+        "$stage | grep -qx 'COPY --from=gio-patched /gio /gio'"
     check "launcher-build: the Wayland build takes sengugio,nox11,novulkan" \
         "$stage | grep -q 'go build -tags sengugio,nox11,novulkan'"
     check "launcher-build: the X11 build never takes sengugio" \
         "$stage | grep -q 'go build -tags novulkan ' && [ \"\$($stage | grep 'go build' | grep -c 'sengugio.*x11/')\" -eq 0 ]"
-    check "launcher-build: the Gio patch applies to a copy and fails loudly" \
-        "$stage | grep -q 'patch -d /gio -p1' && $stage | grep -q 'does not apply' && $stage | grep -q 'go mod edit -replace gioui.org=/gio'"
-    check "launcher-build: the Gio version comes from go.mod" \
-        "$stage | grep -q 'go list -m -f .{{.Version}}. gioui.org'"
+    check "gio-patched: the Gio patches apply to a copy and fail loudly" \
+        "$gio | grep -q 'patch -d /gio -p1' && $gio | grep -q 'does not apply'"
+    check "launcher-build: the replace is in its own stage" \
+        "$stage | grep -q 'go mod edit -replace gioui.org=/gio'"
+    check "gio-patched: the Gio version comes from go.mod" \
+        "$gio | grep -q 'go list -m -f .{{.Version}}. gioui.org'"
     check "launcher-build: tests skip the screenshots" \
         "$stage | grep -q 'SENGU_GUI_SKIP_SCREENSHOTS=1 go test'"
     check "launcher-build: both builds are smoke-tested with --nonsense" \
         "[ \"\$($stage | grep -c 'sengu-launcher --nonsense')\" -eq 2 ]"
     check "the Gio patch and its README exist" \
-        "test -s patches/gio/0001-sengu-transparent-window.patch && test -s patches/gio/0002-sengu-unmap-and-map-again.patch && test -s patches/gio/README.md"
+        "test -s patches/gio/0001-sengu-transparent-window.patch && test -s patches/gio/0002-sengu-unmap-and-map-again.patch && test -s patches/gio/0004-sengu-modifiers-on-enter.patch && test -s patches/gio/README.md"
 
     check "sway starts the launcher daemon" \
         "grep -qx 'exec sengu-launcher --daemon' rootfs/sway/etc/sway/config"

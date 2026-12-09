@@ -6,14 +6,17 @@ import (
 	"image"
 
 	"gioui.org/app"
+	"gioui.org/io/key"
 	"gioui.org/unit"
 )
 
 // The sengugio build links Gio patched with
-// patches/gio/0001-sengu-transparent-window.patch and 0002 (applied in the
+// patches/gio/0001-sengu-transparent-window.patch to 0004 (applied in the
 // Docker stages of the Wayland desktops, as for the launcher). Its window
 // is transparent, so the panel is drawn rounded with a shadow, and only
-// the panel takes input.
+// the panel takes input. 0004 sends the window an Alt release when Alt was
+// let go before it got the keyboard, which the panel takes as any Alt
+// release (keys.go), and names the key above Tab "`" on every layout.
 
 // transparent reports whether the window is transparent, so the panel is
 // drawn rounded and shadowed over the desktop instead of square.
@@ -34,6 +37,11 @@ func setInputRegion(w *app.Window, r image.Rectangle) {
 // the first Alt+Tab (prewarm), and mapped empty at once when a session
 // begins so that it has the keyboard for the Alt release.
 const persistentWindow = true
+
+// aboveTab is the name of the key above Tab: patch 0004 names that key
+// (keycode 49) "`" on every layout, so the panel matches it by its
+// hardware code.
+var aboveTab = []key.Name{"`"}
 
 // canHide reports whether w can be unmapped and mapped again instead of
 // closed: the patched Wayland driver can, once it exists.

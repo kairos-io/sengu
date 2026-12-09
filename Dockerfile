@@ -7156,25 +7156,17 @@ COPY --from=system-build /out/x11/sengu-system /usr/bin/sengu-system
 FROM scratch AS system-server
 FROM system-${DESKTOP} AS system
 
-# Sengu Launcher (cmd/sengu-launcher), the Spotlight-style launcher on
-# Super+Esc, a daemon the session starts (`sengu-launcher --daemon`). Built on
-# welcome-build like Sengu System, with two builds. The Wayland one (sway,
-# COSMIC, niri) links a patched Gio (patches/gio, see its README): the panel
-# is a transparent window with an input region that unmaps and maps again,
-# which stock Gio cannot do, and 0003 fixes an upstream EGL swap-interval bug
-# that hung the window after a hide on COSMIC. The patches apply in name order
-# to a copy of the module cache's Gio, and the replace goes into go.mod in this
-# stage only; patch fails the build when Gio moved and a patch no longer
-# applies. The X11 build (i3) takes stock Gio and not the
-# sengugio tag. The tests run on stock Gio, before the replace.
-FROM welcome-build AS launcher-build
-COPY pkg/launcher/ pkg/launcher/
-COPY pkg/flatpak/ pkg/flatpak/
+# Gio patched for the Wayland builds (patches/gio, see its README), in a
+# stage of its own so that every program built against it (the launcher,
+# the window switcher) takes the same /gio: `COPY --from=gio-patched /gio
+# /gio`, then `go mod edit -replace gioui.org=/gio` in that program's stage
+# only, so its tests and its X11 build (i3) stay on stock Gio. The patches
+# apply in name order to a copy of the module cache's Gio; patch fails the
+# build when Gio moved and a patch no longer applies. The patches' own tests
+# (0001's window sizes, 0004's modifiers on enter and key above Tab) run
+# against the patched copy, through a copy of go.mod with the replace.
+FROM welcome-build AS gio-patched
 COPY patches/gio/ patches/gio/
-COPY cmd/sengu-launcher/ cmd/sengu-launcher/
-RUN CGO_ENABLED=1 SENGU_GUI_SKIP_SCREENSHOTS=1 go test -tags nox11,novulkan ./cmd/sengu-launcher ./pkg/launcher && \
-    CGO_ENABLED=1 go build -tags novulkan -trimpath -ldflags="-s -w" -o /out/x11/sengu-launcher ./cmd/sengu-launcher && \
-    { /out/x11/sengu-launcher --nonsense 2>/dev/null; [ $? -eq 2 ]; }
 RUN set -e; \
     gio_version="$(go list -m -f '{{.Version}}' gioui.org)"; \
     test -n "$gio_version"; \
@@ -7183,7 +7175,29 @@ RUN set -e; \
     for p in patches/gio/*.patch; do \
       patch -d /gio -p1 < "$p" || { echo "$p does not apply to gioui.org ${gio_version}" >&2; exit 1; }; \
     done; \
-    go mod edit -replace gioui.org=/gio; \
+    cp go.mod /tmp/gio-patched.mod; cp go.sum /tmp/gio-patched.sum; \
+    go mod edit -modfile=/tmp/gio-patched.mod -replace gioui.org=/gio; \
+    CGO_ENABLED=1 go test -modfile=/tmp/gio-patched.mod -tags nox11,novulkan \
+      -run 'TestClampSize|TestGeomLimit|TestModifiersOnEnter|TestKeyAboveTab' gioui.org/app
+
+# Sengu Launcher (cmd/sengu-launcher), the Spotlight-style launcher on
+# Super+Esc, a daemon the session starts (`sengu-launcher --daemon`). Built on
+# welcome-build like Sengu System, with two builds. The Wayland one (sway,
+# COSMIC, niri) links the patched Gio of gio-patched: the panel is a
+# transparent window with an input region that unmaps and maps again, which
+# stock Gio cannot do, and 0003 fixes an upstream EGL swap-interval bug that
+# hung the window after a hide on COSMIC. The replace goes into go.mod in
+# this stage only. The X11 build (i3) takes stock Gio and not the sengugio
+# tag. The tests run on stock Gio, before the replace.
+FROM welcome-build AS launcher-build
+COPY pkg/launcher/ pkg/launcher/
+COPY pkg/flatpak/ pkg/flatpak/
+COPY cmd/sengu-launcher/ cmd/sengu-launcher/
+RUN CGO_ENABLED=1 SENGU_GUI_SKIP_SCREENSHOTS=1 go test -tags nox11,novulkan ./cmd/sengu-launcher ./pkg/launcher && \
+    CGO_ENABLED=1 go build -tags novulkan -trimpath -ldflags="-s -w" -o /out/x11/sengu-launcher ./cmd/sengu-launcher && \
+    { /out/x11/sengu-launcher --nonsense 2>/dev/null; [ $? -eq 2 ]; }
+COPY --from=gio-patched /gio /gio
+RUN go mod edit -replace gioui.org=/gio && \
     CGO_ENABLED=1 go build -tags sengugio,nox11,novulkan -trimpath -ldflags="-s -w" -o /out/wayland/sengu-launcher ./cmd/sengu-launcher
 RUN { /out/wayland/sengu-launcher --nonsense 2>/dev/null; [ $? -eq 2 ]; }
 
