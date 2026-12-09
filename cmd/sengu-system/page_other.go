@@ -162,7 +162,7 @@ func (p *aboutPage) Body(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return guikit.Mark(gtx, 56, true, 1, 0) }),
 				layout.Rigid(layout.Spacer{Width: 18}.Layout),
-				layout.Rigid(u.Heading("Sengu", i18n.T("Sengu, built on Hadron. An immutable desktop from the Kairos project."))),
+				layout.Rigid(u.Heading("Sengu", i18n.T("Sengu, built on Hadron, by Kairos. Linux for people who have other hobbies."))),
 			)
 		})
 		c.gap(28)

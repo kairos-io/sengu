@@ -3936,8 +3936,8 @@ msgid "Graphics"
 msgstr "Grafica"
 
 #: cmd/sengu-system/page_other.go
-msgid "Sengu, built on Hadron. An immutable desktop from the Kairos project."
-msgstr "Sengu, basato su Hadron. Un desktop immutabile del progetto Kairos."
+msgid "Sengu, built on Hadron, by Kairos. Linux for people who have other hobbies."
+msgstr "Sengu, basato su Hadron, di Kairos. Linux per chi ha altri hobby."
 
 #: cmd/sengu-system/page_other.go
 msgid "Sengu is free software under the Apache License 2.0."
