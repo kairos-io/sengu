@@ -1,0 +1,269 @@
+package switcher
+
+import (
+	"bufio"
+	"context"
+	"image"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The fixtures in testdata are written by hand from the sway-ipc(7) and i3
+// IPC documentation, not recorded from a live session (Task 10 records real
+// ones), so they pin the documented format only.
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func byID(ws []Window) map[string]Window {
+	m := map[string]Window{}
+	for _, w := range ws {
+		m[w.ID] = w
+	}
+	return m
+}
+
+func TestI3TreeToWindows(t *testing.T) {
+	ws, err := windowsFromTree(readFixture(t, "sway-tree.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 5 {
+		t.Fatalf("got %d windows, want 5: %+v", len(ws), ws)
+	}
+	m := byID(ws)
+	want := map[string]Window{
+		"20": {ID: "20", AppID: "foot", Title: "~/_git/sengu", Workspace: "1", Output: "eDP-1", Rect: image.Rect(0, 30, 960, 1080)},
+		"23": {ID: "23", AppID: "org.mozilla.firefox", Title: "Sengu - Mozilla Firefox", Workspace: "1", Output: "eDP-1", Focused: true, Rect: image.Rect(960, 30, 1920, 1080)},
+		"22": {ID: "22", AppID: "org.pulseaudio.pavucontrol", Title: "Volume Control", Workspace: "1", Output: "eDP-1", Rect: image.Rect(400, 200, 1100, 700)},
+		// Xwayland: no app_id, the class stands in; rect is relative to its output.
+		"24": {ID: "24", AppID: "steam", Title: "Steam", Workspace: "3", Output: "HDMI-A-1", Rect: image.Rect(80, 50, 1360, 770)},
+		"30": {ID: "30", AppID: "foot", Title: "scratch term", Workspace: "__i3_scratch", Output: "__i3", Scratchpad: true, Rect: image.Rect(600, 300, 1400, 800)},
+	}
+	for id, w := range want {
+		if !reflect.DeepEqual(m[id], w) {
+			t.Errorf("window %s:\n got %+v\nwant %+v", id, m[id], w)
+		}
+	}
+	if _, ok := m["21"]; ok {
+		t.Error("split container listed as a window")
+	}
+}
+
+func TestI3TreeToWindowsI3(t *testing.T) {
+	ws, err := windowsFromTree(readFixture(t, "i3-tree.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ws) != 3 {
+		t.Fatalf("got %d windows, want 3 (docks and content cons are not windows): %+v", len(ws), ws)
+	}
+	m := byID(ws)
+	if w := m["94000000000021"]; w.AppID != "XTerm" || w.Workspace != "1: dev" || !w.Focused || w.Output != "eDP-1" {
+		t.Errorf("tiled xterm: %+v", w)
+	}
+	if w := m["94000000000022"]; w.AppID != "Gnome-calculator" || w.Scratchpad {
+		t.Errorf("floating calculator: %+v", w)
+	}
+	if w := m["94000000000040"]; !w.Scratchpad || w.Workspace != "__i3_scratch" {
+		t.Errorf("scratchpad window: %+v", w)
+	}
+}
+
+// fakeSocket listens on a unix socket and hands each connection to handle.
+func fakeSocket(t *testing.T, handle func(c net.Conn)) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "i3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "s")
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { defer c.Close(); handle(c) }()
+		}
+	}()
+	return path
+}
+
+func TestI3EventsToEvents(t *testing.T) {
+	f, err := os.Open(filepath.Join("testdata", "sway-events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var lines []string
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	sock := fakeSocket(t, func(c net.Conn) {
+		typ, payload, err := i3Read(c)
+		if err != nil || typ != i3Subscribe || string(payload) != `["window","workspace"]` {
+			t.Errorf("subscribe: %d %q %v", typ, payload, err)
+			return
+		}
+		_ = i3Write(c, i3Subscribe, []byte(`{"success":true}`))
+		for _, l := range lines {
+			et := uint32(i3EvWindow)
+			if strings.Contains(l, `"current"`) {
+				et = i3EvWorkspace
+			}
+			_ = i3Write(c, et, []byte(l))
+		}
+		time.Sleep(time.Second)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ch, err := NewI3IPC(sock).Events(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []Event
+	for len(got) < 5 {
+		select {
+		case ev, ok := <-ch:
+			if !ok {
+				t.Fatalf("channel closed after %d events", len(got))
+			}
+			got = append(got, ev)
+		case <-ctx.Done():
+			t.Fatal("timeout")
+		}
+	}
+	// fullscreen_mode is skipped: five events from six lines.
+	kinds := []EventKind{EvFocus, EvNew, EvTitle, EvClose, EvWorkspace}
+	for i, k := range kinds {
+		if got[i].Kind != k {
+			t.Errorf("event %d: kind %d, want %d", i, got[i].Kind, k)
+		}
+	}
+	if w := got[0].Window; w.ID != "23" || w.AppID != "org.mozilla.firefox" || !w.Focused {
+		t.Errorf("focus window: %+v", w)
+	}
+	if w := got[2].Window; w.ID != "31" || w.Title != "vim main.go" {
+		t.Errorf("title window: %+v", w)
+	}
+	if w := got[4].Window; w.Workspace != "2: web" || w.Output != "eDP-1" {
+		t.Errorf("workspace event: %+v", w)
+	}
+	cancel()
+	for range ch {
+	}
+}
+
+// commandServer records the RUN_COMMAND payloads it gets and answers success.
+func commandServer(t *testing.T) (string, <-chan string) {
+	cmds := make(chan string, 4)
+	sock := fakeSocket(t, func(c net.Conn) {
+		typ, payload, err := i3Read(c)
+		if err != nil || typ != i3RunCommand {
+			t.Errorf("command: %d %v", typ, err)
+			return
+		}
+		cmds <- string(payload)
+		_ = i3Write(c, i3RunCommand, []byte(`[{"success":true}]`))
+	})
+	return sock, cmds
+}
+
+func TestI3FocusCommand(t *testing.T) {
+	sock, cmds := commandServer(t)
+	b := NewI3IPC(sock)
+	ctx := context.Background()
+	if err := b.Focus(ctx, Window{ID: "23"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-cmds; got != "[con_id=23] focus" {
+		t.Errorf("got %q", got)
+	}
+	if err := b.Focus(ctx, Window{ID: "30", Scratchpad: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-cmds; got != "[con_id=30] scratchpad show" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestI3CloseCommand(t *testing.T) {
+	sock, cmds := commandServer(t)
+	if err := NewI3IPC(sock).Close(context.Background(), "23"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-cmds; got != "[con_id=23] kill" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestI3CommandFailure(t *testing.T) {
+	sock := fakeSocket(t, func(c net.Conn) {
+		_, _, _ = i3Read(c)
+		_ = i3Write(c, i3RunCommand, []byte(`[{"success":false,"error":"No matching node."}]`))
+	})
+	err := NewI3IPC(sock).Close(context.Background(), "9")
+	if err == nil || !strings.Contains(err.Error(), "No matching node.") {
+		t.Errorf("got %v", err)
+	}
+}
+
+func TestI3WindowsOverSocket(t *testing.T) {
+	tree := readFixture(t, "sway-tree.json")
+	sock := fakeSocket(t, func(c net.Conn) {
+		typ, _, _ := i3Read(c)
+		if typ != i3GetTree {
+			t.Errorf("type %d", typ)
+		}
+		_ = i3Write(c, i3GetTree, tree)
+	})
+	ws, err := NewI3IPC(sock).Windows(context.Background())
+	if err != nil || len(ws) != 5 {
+		t.Fatalf("%d windows, %v", len(ws), err)
+	}
+}
+
+func TestI3CaptureClosed(t *testing.T) {
+	if _, ok := <-NewI3IPC("x").Capture(context.Background(), []string{"1"}, 100); ok {
+		t.Error("channel should be closed")
+	}
+}
+
+func TestDetect(t *testing.T) {
+	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+	if b, err := Detect(env(map[string]string{"SWAYSOCK": "/s"})); err != nil || b == nil {
+		t.Errorf("sway: %v", err)
+	}
+	if b, err := Detect(env(map[string]string{"I3SOCK": "/s"})); err != nil || b == nil {
+		t.Errorf("i3: %v", err)
+	}
+	for _, m := range []map[string]string{
+		{"NIRI_SOCKET": "/n"},
+		{"XDG_CURRENT_DESKTOP": "COSMIC"},
+		{},
+	} {
+		if _, err := Detect(env(m)); err == nil {
+			t.Errorf("%v: want error", m)
+		}
+	}
+}

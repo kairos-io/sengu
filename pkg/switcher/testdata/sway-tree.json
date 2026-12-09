@@ -1,0 +1,14 @@
+{"id":1,"name":"root","type":"root","border":"normal","current_border_width":0,"layout":"splith","orientation":"horizontal","rect":{"x":0,"y":0,"width":3840,"height":1080},"focused":false,"focus":[2,3,4],"nodes":[
+{"id":2,"name":"__i3","type":"output","layout":"output","rect":{"x":0,"y":0,"width":3840,"height":1080},"focused":false,"focus":[5],"nodes":[
+{"id":5,"name":"__i3_scratch","type":"workspace","layout":"splith","rect":{"x":0,"y":0,"width":3840,"height":1080},"focused":false,"focus":[],"nodes":[],"floating_nodes":[
+{"id":30,"name":"scratch term","type":"floating_con","app_id":"foot","pid":4410,"window":null,"focused":false,"rect":{"x":600,"y":300,"width":800,"height":500},"scratchpad_state":"fresh","nodes":[],"floating_nodes":[]}]}],"floating_nodes":[]},
+{"id":3,"name":"eDP-1","type":"output","layout":"output","make":"BOE","model":"0x0BCA","rect":{"x":0,"y":0,"width":1920,"height":1080},"focused":false,"focus":[10,11],"nodes":[
+{"id":10,"name":"1","type":"workspace","output":"eDP-1","layout":"splith","rect":{"x":0,"y":30,"width":1920,"height":1050},"focused":false,"focus":[20,21,22],"nodes":[
+{"id":20,"name":"~/_git/sengu","type":"con","app_id":"foot","pid":4100,"window":null,"focused":false,"rect":{"x":0,"y":30,"width":960,"height":1050},"window_properties":null,"nodes":[],"floating_nodes":[]},
+{"id":21,"name":"","type":"con","layout":"splitv","rect":{"x":960,"y":30,"width":960,"height":1050},"focused":false,"focus":[23],"nodes":[
+{"id":23,"name":"Sengu - Mozilla Firefox","type":"con","app_id":"org.mozilla.firefox","pid":4200,"window":null,"focused":true,"rect":{"x":960,"y":30,"width":960,"height":1050},"nodes":[],"floating_nodes":[]}],"floating_nodes":[]}],"floating_nodes":[
+{"id":22,"name":"Volume Control","type":"floating_con","app_id":"org.pulseaudio.pavucontrol","pid":4300,"window":null,"focused":false,"rect":{"x":400,"y":200,"width":700,"height":500},"scratchpad_state":"none","nodes":[],"floating_nodes":[]}]},
+{"id":11,"name":"2: web","type":"workspace","output":"eDP-1","layout":"splith","rect":{"x":0,"y":30,"width":1920,"height":1050},"focused":false,"focus":[],"nodes":[],"floating_nodes":[]}],"floating_nodes":[]},
+{"id":4,"name":"HDMI-A-1","type":"output","layout":"output","rect":{"x":1920,"y":0,"width":1920,"height":1080},"focused":false,"focus":[12],"nodes":[
+{"id":12,"name":"3","type":"workspace","output":"HDMI-A-1","layout":"splith","rect":{"x":1920,"y":30,"width":1920,"height":1050},"focused":false,"focus":[24],"nodes":[
+{"id":24,"name":"Steam","type":"con","pid":4500,"window":77594628,"focused":false,"rect":{"x":2000,"y":50,"width":1280,"height":720},"window_properties":{"class":"steam","instance":"steamwebhelper","title":"Steam","transient_for":null},"nodes":[],"floating_nodes":[]}],"floating_nodes":[]}],"floating_nodes":[]}],"floating_nodes":[]}
