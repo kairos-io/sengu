@@ -1,0 +1,274 @@
+package switcher
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+// threeApps has apps a (a1, a2), b (b1), c (c1) in MRU order a, b, c.
+func threeApps() *Model {
+	m := NewModel(nil)
+	m.SetWindows([]Window{win("a1", "a"), win("a2", "a"), win("b1", "b"), win("c1", "c")})
+	m.Focused("c1", t0)
+	m.Focused("b1", t0.Add(1*time.Second))
+	m.Focused("a2", t0.Add(2*time.Second))
+	m.Focused("a1", t0.Add(3*time.Second))
+	return m
+}
+
+func at(ms int) time.Time { return t0.Add(10*time.Second + time.Duration(ms)*time.Millisecond) }
+
+func press(c KeyCode) Key   { return Key{Code: c} }
+func release(c KeyCode) Key { return Key{Code: c, Release: true} }
+
+func focus(w, a string) []Action { return []Action{{Kind: ActFocus, WindowID: w, AppID: a}} }
+
+func TestQuickTapFocusesPreviousWithoutMap(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	if got := s.Tick(at(60)); len(got) != 0 {
+		t.Fatalf("early tick = %v", got)
+	}
+	got := s.Key(release(KeyAlt), at(80))
+	if !reflect.DeepEqual(got, focus("b1", "b")) {
+		t.Fatalf("got %v", got)
+	}
+	if got := s.Tick(at(200)); len(got) != 0 {
+		t.Fatalf("tick after commit = %v", got)
+	}
+}
+
+func TestHeldMapsAt120ms(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	got := s.Tick(at(120))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActMap}}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := s.Tick(at(200)); len(got) != 0 {
+		t.Fatalf("second tick = %v", got)
+	}
+	got = s.Key(release(KeyAlt), at(300))
+	if !reflect.DeepEqual(got, focus("b1", "b")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestShiftTabStartsOnLastApp(t *testing.T) {
+	s := threeApps().Begin(BeginPrevious, at(0))
+	if sel := s.Selection(); sel != (Selection{App: 2}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	s.Key(press(KeyShiftTab), at(300))
+	if sel := s.Selection(); sel != (Selection{App: 1}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestTabCyclesAndWraps(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Key(press(KeyTab), at(300))
+	s.Key(press(KeyTab), at(600))
+	if sel := s.Selection(); sel != (Selection{App: 0}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	s.Key(press(KeyRight), at(900))
+	s.Key(press(KeyLeft), at(1000))
+	s.Key(press(KeyLeft), at(1100))
+	if sel := s.Selection(); sel != (Selection{App: 2}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestDownEntersWindowsAndAboveTabCycles(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Key(press(KeyLeft), at(300)) // app a
+	s.Key(press(KeyDown), at(400))
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 0, InWindows: true}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	s.Key(press(KeyAboveTab), at(500))
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 1, InWindows: true}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	s.Key(press(KeyAboveTab), at(600))
+	if sel := s.Selection(); sel.Window != 0 {
+		t.Fatalf("above-tab wraps: %+v", sel)
+	}
+	s.Key(press(KeyRight), at(700))
+	if sel := s.Selection(); sel.Window != 1 {
+		t.Fatalf("right in windows: %+v", sel)
+	}
+	got := s.Key(release(KeyAlt), at(800))
+	if !reflect.DeepEqual(got, focus("a2", "a")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestUpLeavesWindows(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Key(press(KeyDown), at(300))
+	s.Key(press(KeyUp), at(400))
+	if sel := s.Selection(); sel != (Selection{App: 1}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestAltReleasedBeforeFocusCommits(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Tick(at(120))
+	if got := s.FocusIn(true, at(130)); len(got) != 0 {
+		t.Fatalf("alt down: %v", got)
+	}
+	s2 := threeApps().Begin(BeginNext, at(0))
+	got := s2.FocusIn(false, at(130))
+	if !reflect.DeepEqual(got, focus("b1", "b")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestTabFromBusAndKeyCountsOnce(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	// Begin came from the bus; the same press arrives as a key too.
+	s.Key(press(KeyTab), at(20))
+	if sel := s.Selection(); sel.App != 1 {
+		t.Fatalf("begin+key moved twice: %+v", sel)
+	}
+	// Next press: bus first, key second.
+	s.Bus(BeginNext, at(400))
+	s.Key(press(KeyTab), at(430))
+	if sel := s.Selection(); sel.App != 2 {
+		t.Fatalf("bus+key: %+v", sel)
+	}
+	// Next press: key first, bus second.
+	s.Key(press(KeyTab), at(800))
+	s.Bus(BeginNext, at(830))
+	if sel := s.Selection(); sel.App != 0 {
+		t.Fatalf("key+bus: %+v", sel)
+	}
+	// Either path alone works, and a later press is a new step.
+	s.Bus(BeginNext, at(1200))
+	if sel := s.Selection(); sel.App != 1 {
+		t.Fatalf("bus alone: %+v", sel)
+	}
+	s.Key(press(KeyTab), at(1600))
+	if sel := s.Selection(); sel.App != 2 {
+		t.Fatalf("key alone: %+v", sel)
+	}
+}
+
+func TestBusPreviousSteps(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Bus(BeginPrevious, at(400))
+	if sel := s.Selection(); sel.App != 0 {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestWClosesOnlyAWindow(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	if got := s.Key(press(KeyW), at(300)); len(got) != 0 {
+		t.Fatalf("W on app row = %v", got)
+	}
+	s.Key(press(KeyDown), at(400))
+	got := s.Key(press(KeyW), at(500))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActClose, WindowID: "b1", AppID: "b"}}) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestQQuitsApp(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	got := s.Key(press(KeyQ), at(300))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActQuit, AppID: "b"}}) {
+		t.Fatalf("got %v", got)
+	}
+	// The session stays open until the windows are gone.
+	if sel := s.Selection(); sel.App != 1 {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestEscCancels(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	got := s.Key(press(KeyEsc), at(300))
+	if !reflect.DeepEqual(got, []Action{{Kind: ActCancel}}) {
+		t.Fatalf("got %v", got)
+	}
+	if got := s.Key(release(KeyAlt), at(400)); len(got) != 0 {
+		t.Fatalf("alt release after cancel = %v", got)
+	}
+}
+
+func TestKeyReleasesOtherThanAltAreIgnored(t *testing.T) {
+	s := threeApps().Begin(BeginNext, at(0))
+	s.Key(release(KeyTab), at(100))
+	s.Key(press(KeyAlt), at(110))
+	if sel := s.Selection(); sel.App != 1 {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
+
+func TestWindowClosedWhileOpen(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginAppWindows, at(0)) // app a, window a2
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 1, InWindows: true}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	m.SetWindows([]Window{win("a1", "a"), win("b1", "b"), win("c1", "c")})
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 0, InWindows: true}) {
+		t.Fatalf("after close: %+v", sel)
+	}
+	// The last window of the app goes: the tile is gone, the neighbour app
+	// is selected on the app row.
+	m.SetWindows([]Window{win("b1", "b"), win("c1", "c")})
+	if sel := s.Selection(); sel != (Selection{App: 0}) {
+		t.Fatalf("after tile gone: %+v", sel)
+	}
+	got := s.Key(release(KeyAlt), at(300))
+	if !reflect.DeepEqual(got, focus("b1", "b")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSingleAppAndEmpty(t *testing.T) {
+	empty := NewModel(nil).Begin(BeginNext, at(0))
+	if empty == nil {
+		t.Fatal("nil session")
+	}
+	if got := empty.Tick(at(500)); len(got) != 0 {
+		t.Fatalf("empty tick = %v", got)
+	}
+	if got := empty.Key(release(KeyAlt), at(600)); len(got) != 0 {
+		t.Fatalf("empty release = %v", got)
+	}
+
+	m := NewModel(nil)
+	m.SetWindows([]Window{win("a1", "a"), win("a2", "a")})
+	m.Focused("a2", t0)
+	m.Focused("a1", t0.Add(time.Second))
+	s := m.Begin(BeginNext, at(0))
+	got := s.Key(release(KeyAlt), at(50))
+	if !reflect.DeepEqual(got, focus("a2", "a")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestAppWindowsBeginsOnSecondWindow(t *testing.T) {
+	s := threeApps().Begin(BeginAppWindows, at(0))
+	if sel := s.Selection(); sel != (Selection{App: 0, Window: 1, InWindows: true}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+	got := s.Key(release(KeyAlt), at(50))
+	if !reflect.DeepEqual(got, focus("a2", "a")) {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestAppWindowsOnOneWindowAppStaysOnIt(t *testing.T) {
+	m := NewModel(nil)
+	m.SetWindows([]Window{win("a1", "a")})
+	s := m.Begin(BeginAppWindows, at(0))
+	if sel := s.Selection(); sel != (Selection{InWindows: true}) {
+		t.Fatalf("selection = %+v", sel)
+	}
+}
