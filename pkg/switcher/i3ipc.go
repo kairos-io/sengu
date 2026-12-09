@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"strconv"
+	"strings"
 )
 
 // i3 IPC message types (sway speaks the same protocol).
@@ -421,4 +422,27 @@ func eventFromMessage(typ uint32, payload []byte) (Event, bool) {
 		return Event{Kind: EvWorkspace, Window: Window{Workspace: e.Current.Name, Output: e.Current.OutputName}}, true
 	}
 	return Event{}, false
+}
+
+// centerCommand is the i3 command that centres the windows of an X11
+// class on the output they are on. The class is matched whole (anchored,
+// regexp metacharacters and quotes escaped).
+func centerCommand(class string) string {
+	var b strings.Builder
+	for _, r := range class {
+		if strings.ContainsRune(`\.+*?()|[]{}^$"`, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return `[class="^` + b.String() + `$"] move position center`
+}
+
+// CenterWindow asks i3 (or sway, for an Xwayland window) at socket to
+// centre the windows of the X11 class on their output. i3 centres a
+// floating window once, when it maps, at its first size and keeps the
+// top-left corner when the window resizes after, so a window that changes
+// size while it shows calls this once the new size is in effect.
+func CenterWindow(ctx context.Context, socket, class string) error {
+	return (&i3Backend{socket: socket}).command(ctx, centerCommand(class))
 }

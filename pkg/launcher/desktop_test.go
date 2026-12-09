@@ -220,6 +220,8 @@ func TestMatchApp(t *testing.T) {
 	write("org.mozilla.firefox.desktop", "Name=Firefox\nIcon=firefox\n")
 	write("code.desktop", "Name=Code\nIcon=vscode\nStartupWMClass=Code-OSS\n")
 	write("foot.desktop", "Name=Foot\nIcon=foot\n")
+	// i3's st: its WM_CLASS class is its termname, not its command.
+	write("st.desktop", "Name=Terminal\nIcon=utilities-terminal\nStartupWMClass=xterm-256color\n")
 	write("org.gnome.Nautilus.desktop", "Name=Files\nIcon=org.gnome.Nautilus\n")
 	apps := load(t, "sway", "", dir)
 	for _, c := range []struct{ id, want string }{
@@ -227,6 +229,7 @@ func TestMatchApp(t *testing.T) {
 		{"firefox", "Firefox"},
 		{"code-oss", "Code"},
 		{"foot", "Foot"},
+		{"xterm-256color", "Terminal"},
 		{"org.gnome.Nautilus", "Files"},
 		{"Nautilus", "Files"},
 		{"nothing", ""},

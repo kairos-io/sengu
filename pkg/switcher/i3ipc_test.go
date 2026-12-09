@@ -274,3 +274,27 @@ func TestDetect(t *testing.T) {
 		}
 	}
 }
+
+func TestCenterCommand(t *testing.T) {
+	sock, cmds := commandServer(t)
+	if err := CenterWindow(context.Background(), sock, "sengu-switcher"); err != nil {
+		t.Fatal(err)
+	}
+	// Not "absolute": i3 centres on the output the window is on.
+	if got, want := <-cmds, `[class="^sengu-switcher$"] move position center`; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := centerCommand(`a.b"c`); got != `[class="^a\.b\"c$"] move position center` {
+		t.Errorf("escaping: %q", got)
+	}
+}
+
+func TestCenterWindowFailure(t *testing.T) {
+	sock := fakeSocket(t, func(c net.Conn) {
+		_, _, _ = i3Read(c)
+		_ = i3Write(c, i3RunCommand, []byte(`[{"success":false,"error":"No matching node."}]`))
+	})
+	if err := CenterWindow(context.Background(), sock, "x"); err == nil {
+		t.Error("want an error")
+	}
+}

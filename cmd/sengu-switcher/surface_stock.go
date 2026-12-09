@@ -3,11 +3,17 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"image"
+	"os"
+	"time"
 
 	"gioui.org/app"
 	"gioui.org/io/key"
 	"gioui.org/unit"
+
+	"github.com/kairos-io/sengu/pkg/switcher"
 )
 
 // The stock build links upstream Gio (go.mod): CI, the tests and goldens,
@@ -51,12 +57,41 @@ func setVisible(w *app.Window, visible bool) {}
 // fitWindow makes the opaque window the panel's size (in pixels): the
 // panel's width follows the number of apps. It sets the size and both
 // limits, which the window manager reads as one fixed size; only when the
-// size changed.
-func fitWindow(w *app.Window, m unit.Metric, size image.Point, last *image.Point) {
+// size changed. It returns the size it asked for, or the zero size when it
+// asked for none.
+func fitWindow(w *app.Window, m unit.Metric, size image.Point, last *image.Point) image.Point {
 	if size.X <= 0 || size.Y <= 0 || size == *last {
-		return
+		return image.Point{}
 	}
 	*last = size
 	sz := func(px int) unit.Dp { return unit.Dp(m.PxToDp(px)) }
 	w.Option(app.Size(sz(size.X), sz(size.Y)), app.MinSize(sz(size.X), sz(size.Y)), app.MaxSize(sz(size.X), sz(size.Y)))
+	return size
+}
+
+// centreWindow centres the window on its output through i3. i3 centres a
+// floating window when it maps, at the size it has then (windowW x windowH),
+// and a resize after keeps the top-left corner, so a panel fitted to its
+// content sits off to one side. Called once the fitted size is in effect;
+// on sway the window is not an X11 one and the compositor centres it.
+func centreWindow() {
+	sock := i3Socket(os.Getenv)
+	if sock == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := switcher.CenterWindow(ctx, sock, appID); err != nil {
+			fmt.Fprintf(os.Stderr, "sengu-switcher: centring: %v\n", err)
+		}
+	}()
+}
+
+// i3Socket is i3's IPC socket, or "" outside an i3 session.
+func i3Socket(getenv func(string) string) string {
+	if getenv("WAYLAND_DISPLAY") != "" || getenv("SWAYSOCK") != "" {
+		return ""
+	}
+	return getenv("I3SOCK")
 }

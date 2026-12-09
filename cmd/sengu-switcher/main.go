@@ -206,6 +206,7 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		// on screen; focused: it had the keyboard in this session.
 		have, mapped, focused, started, warmed bool
 		fitted                                 image.Point
+		recentre                               recentring
 	)
 	take := func(c winCmd) {
 		d.post(msg{kind: msgAck, w: gw, seq: c.seq})
@@ -298,9 +299,14 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 				u.Layout(gtx, nil, switcher.Selection{}, nil)
 			}
 			h.drawMu.Unlock()
+			// The window now has the size asked for earlier: the window
+			// manager has applied it, so centre it (i3 does not).
+			if recentre.applied(e.Size) {
+				centreWindow()
+			}
 			if have {
 				setInputRegion(w, u.Panel())
-				fitWindow(w, gtx.Metric, u.Panel().Size(), &fitted)
+				recentre.asked(fitWindow(w, gtx.Metric, u.Panel().Size(), &fitted))
 			}
 			e.Frame(gtx.Ops)
 		}
@@ -314,4 +320,29 @@ func forgetView(cur *winCmd, u *UI, ops *op.Ops) {
 	*cur = winCmd{}
 	u.Forget()
 	ops.Reset()
+}
+
+// recentring tracks a window that was resized after it mapped, on a window
+// manager that centres a floating window only when it maps and keeps its
+// top-left corner on a resize (i3). The window is centred when a frame
+// arrives at the size asked for: the resize is then in effect, and the
+// centring, which goes to the window manager by its own socket, cannot be
+// handled before it.
+type recentring struct{ want image.Point }
+
+// asked notes that the window was asked to take size (zero: no resize).
+func (r *recentring) asked(size image.Point) {
+	if size != (image.Point{}) {
+		r.want = size
+	}
+}
+
+// applied reports whether a frame of the given size shows the resize that
+// was asked for, once.
+func (r *recentring) applied(frame image.Point) bool {
+	if r.want == (image.Point{}) || frame != r.want {
+		return false
+	}
+	r.want = image.Point{}
+	return true
 }
