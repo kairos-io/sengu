@@ -1,0 +1,80 @@
+Sengu: give a scrolling-layout (tiled) window its tile_pos_in_workspace_view in niri's IPC.
+
+Upstream: niri 26.04 (https://github.com/YaLTeR/niri), src/layout/scrolling.rs.
+Backports three commits made after v26.04, squashed into one hunk:
+  b6fc9d9c59 ipc: Provide a value for tile_pos_in_workspace_view in scrolling layout
+  c858d6a9bf Restrict tile_pos_in_workspace_view to tiles in view
+  e7a92816d8 Use stationary view pos for scrolling tile pos IPC
+Applied in the Dockerfile `niri` stage with `patch -p1` from the source root,
+after 0001. Nothing needed adapting: every symbol they use exists at v26.04.
+
+What: ScrollingSpace::tiles_with_ipc_layouts fills tile_pos_in_workspace_view
+(the tile's top-left corner in the workspace view, in logical pixels, from
+the column's x, the view position and the tile's offset in its column) for
+a tile that intersects the view, and leaves it null for one that does not.
+v26.04 sets it only for floating windows.
+
+Why: the Sengu window switcher (pkg/switcher/niri.go) crops a window's
+picture from the output's screen copy at that position plus
+window_offset_in_tile. With null every tiled window, which is nearly every
+window on niri, showed its app icon instead of a picture.
+
+Drop this patch on the niri bump that contains the three commits.
+
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -2418,18 +2418,45 @@
+     }
+ 
+     pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
++        let scale = self.scale;
++        let view = Rectangle::from_size(self.view_size);
++        // Use the stationary view offset, consistent with how moving floating windows doesn't spam
++        // the IPC in progress.
++        let view_pos = self.column_x(self.active_column_idx) + self.view_offset.stationary();
++
+         self.columns
+             .iter()
++            .zip(self.column_xs(self.data.iter().copied()))
+             .enumerate()
+-            .flat_map(move |(col_idx, col)| {
+-                col.tiles().enumerate().map(move |(tile_idx, (tile, _))| {
+-                    let layout = WindowLayout {
+-                        // Our indices are 1-based, consistent with the actions.
+-                        pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
+-                        ..tile.ipc_layout_template()
+-                    };
+-                    (tile, layout)
+-                })
++            .flat_map(move |(col_idx, (col, col_x))| {
++                // Do not include animated render offset here consistently with floating.
++                let col_off = Point::from((col_x - view_pos, 0.));
++
++                col.tiles()
++                    .enumerate()
++                    .map(move |(tile_idx, (tile, tile_off))| {
++                        // Do not include animated render offset here consistently with floating.
++                        let pos = col_off + tile_off;
++                        // Round to physical pixels.
++                        let pos = pos.to_physical_precise_round(scale).to_logical(scale);
++
++                        let mut layout = WindowLayout {
++                            // Our indices are 1-based, consistent with the actions.
++                            pos_in_scrolling_layout: Some((col_idx + 1, tile_idx + 1)),
++                            tile_pos_in_workspace_view: Some(pos.into()),
++                            ..tile.ipc_layout_template()
++                        };
++
++                        // Clear out tile_pos_in_workspace_view for tiles outside of the workspace
++                        // view to avoid IPC spam. E.g. so that any scrolling on a workspace with
++                        // 100 columns didn't have to send 100 window layout changes.
++                        let bbox = Rectangle::new(pos, Size::from(layout.tile_size));
++                        if bbox.intersection(view).is_none() {
++                            layout.tile_pos_in_workspace_view = None;
++                        }
++
++                        (tile, layout)
++                    })
+             })
+     }
+ 

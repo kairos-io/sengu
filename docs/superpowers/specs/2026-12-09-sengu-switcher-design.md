@@ -202,7 +202,7 @@ What each desktop gives today:
 |---|---|---|
 | COSMIC (cosmic-comp 1.11) | yes: `ext-image-copy-capture-v1` with toplevel sources (`ext-foreign-toplevel-image-capture-source`), as COSMIC's own workspaces view uses | yes |
 | sway 1.10.1 (wlroots 0.18) | no (toplevel capture arrives in sway 1.12) | yes: `wlr-screencopy` of the output, cropped to the window's rectangle from the sway IPC tree |
-| niri 26.04 | no protocol for it (its `org.gnome.Mutter.ScreenCast` `RecordWindow` is a PipeWire stream: out of scope) | yes: `wlr-screencopy` of the output, cropped to the window's rectangle (the builder confirms niri's IPC gives tile geometry; if not, niri gets icon cards only and the doc is updated) |
+| niri 26.04 | no protocol for it (its `org.gnome.Mutter.ScreenCast` `RecordWindow` is a PipeWire stream: out of scope) | yes: `wlr-screencopy` of the output, cropped to the window's rectangle (tiled windows need `patches/niri/0002-sengu-tile-pos-in-workspace-view.patch`: stock 26.04 gives a position only to floating windows, found in the booted check) |
 | i3 (XLibre, no compositor) | no | yes: the root window's pixels (`XGetImage` or XShm), cropped to the window |
 
 **The panel never waits for a picture** (our call). It maps at once with
@@ -352,4 +352,4 @@ autostart, the bindings and the helper, and `check-switcher.sh` proves it.
   plus `window_size` and `window_offset_in_tile`. The niri backend sets
   `Window.Rect` from the tile (position and size, rounded); the position is
   within the workspace view, which equals output-logical pixels for the
-  active workspace. Windows with no position get an empty Rect.
+  active workspace. Windows with no position get an empty Rect. Stock 26.04 fills the position only for floating windows (`tiles_with_ipc_layouts` in `src/layout/scrolling.rs` leaves it null), so `patches/niri/0002-sengu-tile-pos-in-workspace-view.patch` backports upstream's fix (b6fc9d9c59, c858d6a9bf, e7a92816d8) until the next niri bump.
