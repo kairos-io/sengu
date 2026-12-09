@@ -409,3 +409,50 @@ func TestPlaceWindowDeadlineAndCancel(t *testing.T) {
 		t.Errorf("cancel: %v", err)
 	}
 }
+
+// A window i3 never lists (the panel hid before i3 had it) ends the
+// placement at the deadline without an error: nothing was there to place.
+func TestPlaceWindowNeverSeenIsNotAnError(t *testing.T) {
+	sock, _ := scriptedServer(t, "i3-switcher-none.json")
+	if err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 30*time.Millisecond); err != nil {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A placement cancelled by a newer fit while its first command is in
+// flight is not an error.
+func TestPlaceWindowCancelledFirstCommandIsNotAnError(t *testing.T) {
+	answered := make(chan struct{})
+	sock := fakeSocket(t, func(c net.Conn) {
+		_, _, _ = i3Read(c)
+		<-answered // never answers before the cancel
+	})
+	t.Cleanup(func() { close(answered) })
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(20 * time.Millisecond); cancel() }()
+	if err := placeWindow(ctx, &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 5*time.Second); err != nil {
+		t.Errorf("got %v", err)
+	}
+}
+
+// A size i3 never gives: the whole command goes once more, not on every
+// poll, and the deadline still ends it with one error.
+func TestPlaceWindowWrongSizeIsAskedOnceMore(t *testing.T) {
+	sock, cmds := scriptedServer(t, "i3-switcher-oldsize.json")
+	err := placeWindow(context.Background(), &i3Backend{socket: sock}, "sengu-switcher", 510, 426, time.Millisecond, 100*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "not centred") {
+		t.Errorf("deadline: %v", err)
+	}
+	got := drain(cmds)
+	if len(got) != 2 || got[0] != got[1] {
+		t.Errorf("commands %q, want the whole command twice", got)
+	}
+}
+
+// A size within placeSlack of the fitted one counts as right.
+func TestPlaceStateSizeSlack(t *testing.T) {
+	got, err := placeStateFromTree(readFixture(t, "i3-switcher-centred.json"), "sengu-switcher", 510+placeSlack, 426-placeSlack)
+	if err != nil || !got.found || !got.sizeOK {
+		t.Errorf("%+v %v", got, err)
+	}
+}

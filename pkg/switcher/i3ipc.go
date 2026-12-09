@@ -464,8 +464,10 @@ func classCriteria(class string) string {
 // window back at its old top-left corner, so PlaceWindow then watches the
 // tree and sends `move position center` again until the window has stood
 // centred at that size for placeStable polls in a row, or placeDeadline
-// passes (it returns an error then). It returns nil at once if the window
-// is gone (the panel hid).
+// passes (it returns an error then). A wrong size is asked for again once,
+// not on every poll. It returns nil at once if the window is gone (the
+// panel hid), and at the deadline if i3 never listed it (the panel hid
+// before i3 had it), or when ctx is cancelled (a newer placement).
 func PlaceWindow(ctx context.Context, socket, class string, w, h int) error {
 	return placeWindow(ctx, &i3Backend{socket: socket}, class, w, h, placeInterval, placeDeadline)
 }
@@ -474,11 +476,14 @@ const (
 	placeInterval = 25 * time.Millisecond
 	placeDeadline = time.Second
 	placeStable   = 3
-	placeSlack    = 2 // px: i3 rounds the centre in whole pixels
+	placeSlack    = 2 // px: i3 rounds the centre and the size in whole pixels
 )
 
 func placeWindow(ctx context.Context, b *i3Backend, class string, w, h int, every, deadline time.Duration) error {
 	if err := b.command(ctx, placeCommand(class, w, h)); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+			return nil // a newer placement took over before i3 answered
+		}
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, deadline)
@@ -487,13 +492,24 @@ func placeWindow(ctx context.Context, b *i3Backend, class string, w, h int, ever
 	defer tick.Stop()
 	var seen bool
 	stable := 0
+	// resent: the whole command was sent again for a wrong size. Once
+	// is enough: a size i3 does not give after two tries it will not
+	// give, and resending it every poll only fills i3's log.
+	resent := false
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) && !(seen && stable >= placeStable) {
-				return fmt.Errorf("i3ipc: the %s window was not centred in %v", class, deadline)
+			switch {
+			case !errors.Is(ctx.Err(), context.DeadlineExceeded):
+				return nil // a newer placement took over
+			case !seen:
+				// i3 never listed the window: it hid before i3 had
+				// its container. Nothing to place.
+				return nil
+			case stable < placeStable:
+				return fmt.Errorf("i3ipc: the %s window was not centred at %dx%d in %v", class, w, h, deadline)
 			}
-			return nil // a newer placement took over
+			return nil
 		case <-tick.C:
 		}
 		reply, err := b.request(ctx, i3GetTree, "")
@@ -519,9 +535,16 @@ func placeWindow(ctx context.Context, b *i3Backend, class string, w, h int, ever
 		case st.sizeOK:
 			stable = 0
 			_ = b.command(ctx, centerCommand(class))
-		default:
+		case !resent:
 			stable = 0
+			resent = true
 			_ = b.command(ctx, placeCommand(class, w, h))
+		default:
+			// The size stays wrong: keep it centred at least.
+			stable = 0
+			if !st.centred {
+				_ = b.command(ctx, centerCommand(class))
+			}
 		}
 	}
 }
@@ -529,7 +552,7 @@ func placeWindow(ctx context.Context, b *i3Backend, class string, w, h int, ever
 // placeState is where a window of an X11 class stands in a GET_TREE reply.
 type placeState struct {
 	found   bool // a floating window of the class exists
-	sizeOK  bool // its size is w x h
+	sizeOK  bool // its size is w x h, within placeSlack
 	centred bool // its centre is its workspace's centre, within placeSlack
 }
 
@@ -565,7 +588,7 @@ func placeStateFromTree(data []byte, class string, w, h int) (placeState, error)
 			if !st.found && ws != nil && has(f) {
 				st.found = true
 				r, wr := f.Rect, ws.Rect
-				st.sizeOK = r.Width == w && r.Height == h
+				st.sizeOK = abs(r.Width-w) <= placeSlack && abs(r.Height-h) <= placeSlack
 				dx := r.X + r.Width/2 - (wr.X + wr.Width/2)
 				dy := r.Y + r.Height/2 - (wr.Y + wr.Height/2)
 				st.centred = abs(dx) <= placeSlack && abs(dy) <= placeSlack
