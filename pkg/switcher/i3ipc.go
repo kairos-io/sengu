@@ -424,10 +424,11 @@ func eventFromMessage(typ uint32, payload []byte) (Event, bool) {
 	return Event{}, false
 }
 
-// centerCommand is the i3 command that centres the windows of an X11
-// class on the output they are on. The class is matched whole (anchored,
-// regexp metacharacters and quotes escaped).
-func centerCommand(class string) string {
+// placeCommand is the i3 command list that sizes the windows of an X11
+// class (width and height in pixels) and then centres them on the output
+// they are on. The class is matched whole (anchored, regexp metacharacters
+// and quotes escaped).
+func placeCommand(class string, w, h int) string {
 	var b strings.Builder
 	for _, r := range class {
 		if strings.ContainsRune(`\.+*?()|[]{}^$"`, r) {
@@ -435,14 +436,18 @@ func centerCommand(class string) string {
 		}
 		b.WriteRune(r)
 	}
-	return `[class="^` + b.String() + `$"] move position center`
+	crit := `[class="^` + b.String() + `$"] `
+	return fmt.Sprintf("%sresize set %d px %d px, move position center", crit, w, h)
 }
 
-// CenterWindow asks i3 (or sway, for an Xwayland window) at socket to
-// centre the windows of the X11 class on their output. i3 centres a
-// floating window once, when it maps, at its first size and keeps the
-// top-left corner when the window resizes after, so a window that changes
-// size while it shows calls this once the new size is in effect.
-func CenterWindow(ctx context.Context, socket, class string) error {
-	return (&i3Backend{socket: socket}).command(ctx, centerCommand(class))
+// PlaceWindow asks i3 at socket to give the floating windows of the X11
+// class the size w x h pixels and centre them on their output. i3 centres
+// a floating window once, when it maps, and keeps its top-left corner on
+// a resize after, so a window that changes size while it shows needs this.
+// It is one command list: i3 runs it in order on the same container, so
+// the centring uses the new size. For a floating window `resize set` sets
+// the container's rectangle (i3's floating_resize), which is the window's
+// when the border is 0 pixels and there is no title bar, as for this one.
+func PlaceWindow(ctx context.Context, socket, class string, w, h int) error {
+	return (&i3Backend{socket: socket}).command(ctx, placeCommand(class, w, h))
 }

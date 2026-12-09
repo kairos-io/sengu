@@ -51,11 +51,5 @@ func canHide(w *app.Window) bool { return w.CanSetVisible() }
 func setVisible(w *app.Window, visible bool) { w.SetVisible(visible) }
 
 // fitWindow does nothing: the transparent window keeps its size, and the
-// panel inside it is already as tall as its content. It asks for no
-// resize, so it returns the zero size.
-func fitWindow(w *app.Window, m unit.Metric, size image.Point, last *image.Point) image.Point {
-	return image.Point{}
-}
-
-// centreWindow does nothing: the compositor centres the window geometry.
-func centreWindow() {}
+// panel inside it is already as tall as its content.
+func fitWindow(w *app.Window, m unit.Metric, size image.Point, last *image.Point) {}
