@@ -7,6 +7,8 @@ Basics	Super	Launch an application
 Basics	Super + T	Open a terminal
 Basics	Super + Q	Close the focused window
 Basics	Super + Shift + Escape	Log out
+Windows	Alt + Tab / Alt + Shift + Tab	Switch apps (Shift goes back)
+Windows	Alt + `	Switch between the windows of one app
 Windows	Super + arrows / H J K L	Move focus
 Windows	Super + Shift + arrows / H J K L	Move the window
 Windows	Super + M	Maximize

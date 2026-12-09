@@ -46,15 +46,17 @@ the pointer shows the cursor theme's `progress` shape from the moment the
 dock, the app library or the launcher asks for an activation token to start
 an app until the app uses it, any window maps, or 10 s; it replaces every
 cursor but a move or resize grab's; it applies after 0006) and
-`cosmic-comp/0008-sengu-launcher-placement.patch` (the Super+Esc launcher,
-app id `sengu-launcher`, which as a Gio window cannot place itself, opens
-centred near the top of the output every time, outside the cascade of new
-windows, and is put back there when it sets its window geometry after
-mapping; it applies after 0007) and
-`cosmic-comp/0009-sengu-launcher-not-a-toplevel.patch` (the launcher is
-left out of the toplevel lists, so the dock, the panel's window title, the
-workspaces overview and the window switcher do not show it; it applies
-after 0008) and
+`cosmic-comp/0008-sengu-launcher-placement.patch` (Sengu's two Gio panels,
+which cannot place themselves, open in a fixed place every time, outside
+the cascade of new windows, and are put back there when they set their
+window geometry after mapping: the Super+Esc launcher, app id
+`sengu-launcher`, centred near the top of the output, and the Alt+Tab
+window switcher, app id `sengu-switcher`, in the middle of it; it applies
+after 0007) and
+`cosmic-comp/0009-sengu-launcher-not-a-toplevel.patch` (the launcher and
+the switcher are left out of the toplevel lists, so the dock, the panel's
+window title, the workspaces overview and the switcher itself do not show
+them; it applies after 0008) and
 `cosmic-applets/0001-sengu-dock-magnify.patch` (with `magnify` on in
 `io.kairos.Sengu.Effects`, the dock's icons grow under the pointer, the
 neighbours less, like macOS; each icon keeps its slot and grows away from

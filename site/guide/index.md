@@ -9,7 +9,7 @@ This guide tells you how to install Sengu and how to use it every day. Each page
 - [Install Sengu](install.md): download the ISO, try the live desktop, run the installer, encrypt the disk, and use the Trusted Boot edition.
 - [Move to Sengu from another Linux](move-from-linux.md): take your files and apps from Ubuntu, Fedora, openSUSE, Arch Linux or Omarchy.
 - [First login and Sengu Welcome](first-login.md): the language, the network, the look and your first apps.
-- [Desktops, the Sengu menu and keys](desktops.md): the four desktops and the keys that work on all of them.
+- [Desktops, the Sengu menu and keys](desktops.md): the four desktops, the window switcher and the keys that work on all of them.
 
 ## Sengu System, page by page
 

@@ -84,6 +84,8 @@ exec $term
 exec sengu-welcome --login
 # Sengu Launcher, the Super+Esc panel: a daemon that shows on demand.
 exec sengu-launcher --daemon
+# The window switcher on Alt+Tab: a daemon that shows on demand.
+exec sengu-switcher --daemon
 exec sengu-not-live sengu-update tray
 # One notification when the screen is drawn in software (no Mesa driver for
 # the GPU; /usr/libexec/sengu-gpu-env). Nothing otherwise.
@@ -127,6 +129,14 @@ bindsym $mod+Mod1+n        exec sengu-night-light toggle
 # help-section: Basics
 # help: Emoji picker: copies the chosen emoji
 bindsym $mod+semicolon     exec sengu-emoji
+# Alt+Tab: the window switcher (sengu-switcher). Alt+` is the key above Tab,
+# bound by its keycode, so it works whatever the layout prints on that key.
+# help-section: Windows
+# help+: Switch apps (Shift goes back)
+bindsym Mod1+Tab           exec sengu switcher next
+bindsym Mod1+Shift+Tab     exec sengu switcher previous
+# help: Switch between the windows of one app
+bindcode Mod1+49           exec sengu switcher app-windows
 
 # Focus
 # help-section: Windows
@@ -260,6 +270,8 @@ for_window [app_id="floatterm" title="Keyboard shortcuts"] resize set 900 720, m
 for_window [app_id="sengu-welcome"] floating enable
 # The launcher is a borderless panel over every workspace.
 for_window [app_id="sengu-launcher"] floating enable, border none, sticky enable
+# The switcher is a borderless panel too.
+for_window [app_id="sengu-switcher"] floating enable, border none, sticky enable
 # So is Sengu System.
 for_window [app_id="sengu-system"] floating enable
 # And the installer, when the live session runs it as a window.

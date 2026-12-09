@@ -97,6 +97,18 @@ mode "resize" {
         with self.assertRaises(gen.Error):
             i3_sheet("# help: X\nbindsym Hyper+a x\n")
 
+    def test_bindcode_names_the_key_above_tab(self):
+        got = i3_sheet("# help+: Switch\nbindsym Mod1+Tab x\nbindcode Mod1+49 y\n")
+        self.assertEqual(got, [("Basics", "Alt + Tab / `", "Switch")])
+
+    def test_bindcode_with_flags(self):
+        got = i3_sheet("# help: Y\nbindcode --release Mod1+49 y\n")
+        self.assertEqual(got, [("Basics", "Alt + `", "Y")])
+
+    def test_unknown_bindcode(self):
+        with self.assertRaises(gen.Error):
+            i3_sheet("# help: X\nbindcode Mod1+50 x\n")
+
 
 class NiriParse(unittest.TestCase):
     def test_binds_block_only(self):
@@ -157,6 +169,14 @@ class Repository(unittest.TestCase):
             with open(os.path.join(gen.ROOT, "rootfs", v, gen.OUT), encoding="utf-8") as f:
                 keys = [r[1] for r in rows(f.read())]
             self.assertIn("Super + Escape", keys, v)
+
+    def test_every_variant_documents_the_switcher(self):
+        # AGENTS.md: the window switcher on Alt+Tab, Alt+` for one app.
+        for v in ("sway", "i3", "niri", "cosmic"):
+            with open(os.path.join(gen.ROOT, "rootfs", v, gen.OUT), encoding="utf-8") as f:
+                got = rows(f.read())
+            self.assertIn(("Windows", "Alt + Tab / Alt + Shift + Tab", "Switch apps (Shift goes back)"), got, v)
+            self.assertIn(("Windows", "Alt + `", "Switch between the windows of one app"), got, v)
 
 
 if __name__ == "__main__":

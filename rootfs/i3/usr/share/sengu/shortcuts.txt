@@ -9,6 +9,8 @@ Basics	Super + F1	This help
 Basics	Super + Escape	Sengu menu: apps, Wi-Fi, Bluetooth, updates, power
 Basics	Super + ;	Emoji picker: copies the chosen emoji
 Basics	Super + Ctrl + V	Clipboard history: copy an earlier entry again
+Windows	Alt + Tab / Alt + Shift + Tab	Switch apps (Shift goes back)
+Windows	Alt + `	Switch between the windows of one app
 Windows	Super + arrows / H J K L	Move focus
 Windows	Super + Shift + arrows / H J K L	Move the window
 Windows	Super + S / W / E	Stacked, tabbed or split layout

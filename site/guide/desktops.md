@@ -79,12 +79,51 @@ These keys are the same on the four desktops.
 | Keys | What they do |
 |---|---|
 | [[Super+Escape]] | Open the Sengu menu. |
+| [[Alt+Tab]] | Switch to another app. See [Switch between apps and windows](#switch-between-apps-and-windows). |
+| [[Alt+`]] | Switch between the windows of one app. |
 | [[Super+;]] | Open the emoji picker. |
 | [[Super+Ctrl+V]] | Open the clipboard history. |
 | [[Super+Alt+L]] | Lock the screen. |
 | [[Super+Alt+BackSpace]] | Turn do not disturb on or off. |
 
 On Sway, i3 and COSMIC, the clipboard history keeps your last 200 copies in memory until you log out. It does not keep the passwords that a password manager copies.
+
+## Switch between apps and windows
+
+Press [[Alt+Tab]] to go back to the app that you used before. Release both keys, and that app is in front.
+
+To choose another app, keep Alt pressed. The switcher opens in the middle of the screen.
+
+![The switcher: the apps in a row, and the windows of the selected app under them.](../../cmd/sengu-switcher/testdata/switcher-previews.png)
+
+- The top row shows your open apps, as large icons. The app that you used last is first. The dots under an icon show how many windows the app has.
+- The bottom row shows the windows of the selected app, with a picture, the title and the workspace of each window.
+- A line at the bottom shows the keys that you can use.
+
+While you keep Alt pressed:
+
+| Keys | What they do |
+|---|---|
+| Tab | Select the next app. |
+| Shift+Tab | Select the previous app. |
+| Left and right arrows | Select the previous or the next app. In the window row, select the previous or the next window. |
+| Down arrow, or the key above Tab | Go to the window row. |
+| Up arrow | Go back to the app row. |
+| W | Close the selected window. |
+| Q | Quit the selected app. This closes all its windows. |
+| Escape | Close the switcher, and stay in the window that you were in. |
+
+Release Alt to go to the selected app or window. You can also click an app or a window.
+
+Press [[Alt+`]] to switch between the windows of the app that you are in. The ` key is the key above Tab. On some keyboards, for example Italian and Spanish keyboards, that key shows another character. The switcher uses the key in the same place.
+
+### Why a card shows an icon
+
+On COSMIC, the switcher can take a picture of every window, also of a window on another workspace.
+
+On Sway, i3 and niri, the switcher can take a picture of a window only when the window is on the screen. If a window was not on the screen since you logged in, its card shows the app icon. For example, a window on another workspace that you did not open yet shows the icon. Go to the window one time, and the next time the switcher shows its picture.
+
+The pictures stay in memory. The switcher does not write them to the disk, and it forgets them when you log out.
 
 ## Keys on Sway, i3 and niri
 

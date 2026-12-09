@@ -225,6 +225,20 @@ jobs:
           test -z "$(gofmt -l cmd/sengu-switcher)"
           go vet -tags nox11,novulkan ./cmd/sengu-switcher/... && go test -race -tags nox11,novulkan ./cmd/sengu-switcher/...
 
+      # The i3 build of the switcher (X11, stock Gio, -tags novulkan) grabs
+      # the keyboard itself while Alt is held (cmd/sengu-switcher/x11grab.go).
+      # Its test drives a real X server: Xvfb, with Alt+Tab, the key above
+      # Tab (keycode 49) and Escape typed through XTest by xdotool. The test
+      # skips without DISPLAY or xdotool, so the step fails unless it ran.
+      - name: switcher i3 keyboard grab (Xvfb)
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends \
+            xvfb xauth xdotool libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libxcursor-dev libxfixes-dev
+          xvfb-run -a go test -tags novulkan -count=1 -v -run '^TestX11ConnGrabsAndReadsKeys$' ./cmd/sengu-switcher/ | tee "$RUNNER_TEMP/x11grab.log"
+          grep -q '^--- PASS: TestX11ConnGrabsAndReadsKeys' "$RUNNER_TEMP/x11grab.log"
+
       # The Updates page's automatic update screenshots
       # (cmd/sengu-system/testdata/updates-auto-*.png), on the same Mesa
       # as the install-gui tests: fail, not skip, without a GPU context.
@@ -530,6 +544,8 @@ jobs:
         run: test/launcher/check-launcher.sh --repo
       - name: Launcher first in the menu, --list, sub-choices
         run: test/launcher/check-menu-launcher.sh
+      - name: Switcher wiring (stages, keys, session lines, window rules, agent removal)
+        run: test/switcher/check-switcher.sh --repo
       - name: Extension catalog from the registry tags
         run: test/extensions/check-extensions-catalog.sh
       - name: COSMIC build patches (repo, libcosmic, target dir hash)

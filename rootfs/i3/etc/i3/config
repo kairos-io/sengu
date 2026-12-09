@@ -56,6 +56,9 @@ exec --no-startup-id sengu-welcome --login
 # Sengu Launcher, the Super+Esc panel: a daemon that shows on demand.
 # The agent image deletes this line.
 exec --no-startup-id sengu-launcher --daemon
+# The window switcher on Alt+Tab: a daemon that shows on demand.
+# The agent image deletes this line.
+exec --no-startup-id sengu-switcher --daemon
 # Night light (xsct), if the user turned it on in an earlier session.
 exec --no-startup-id sengu-night-light restore
 # One notification when the screen is drawn in software (no Mesa driver for
@@ -93,6 +96,15 @@ bindsym $mod+Mod1+n        exec --no-startup-id sengu-night-light toggle
 # help-section: Basics
 # help: Emoji picker: copies the chosen emoji
 bindsym $mod+semicolon     exec --no-startup-id sengu-emoji
+# Alt+Tab: the window switcher (sengu-switcher). Alt+` is the key above Tab,
+# bound by its keycode, so it works whatever the layout prints on that key.
+# The agent image deletes these lines.
+# help-section: Windows
+# help+: Switch apps (Shift goes back)
+bindsym Mod1+Tab           exec --no-startup-id sengu switcher next
+bindsym Mod1+Shift+Tab     exec --no-startup-id sengu switcher previous
+# help: Switch between the windows of one app
+bindcode Mod1+49           exec --no-startup-id sengu switcher app-windows
 
 # Screen lock. i3lock checks the password through /etc/pam.d/i3lock. xss-lock
 # runs the same command on idle and before suspend, from
@@ -236,6 +248,8 @@ for_window [class="SenguFloat" title="Keyboard shortcuts"] resize set 900 720, m
 for_window [class="sengu-welcome"] floating enable
 # The launcher is a borderless panel over every workspace.
 for_window [class="sengu-launcher"] floating enable, border pixel 0, sticky enable
+# The switcher is a borderless panel too.
+for_window [class="sengu-switcher"] floating enable, border pixel 0, sticky enable
 # So is Sengu System.
 for_window [class="sengu-system"] floating enable
 # And the installer, when the live session runs it as a window.

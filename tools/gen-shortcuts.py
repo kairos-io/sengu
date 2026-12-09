@@ -9,7 +9,8 @@ sheet cannot drift from the config. With --check it writes nothing and exits 1
 when a committed sheet differs from what the configs give (CI runs this).
 
 Sources
-  sway  rootfs/sway/etc/sway/config, then etc/sway/config.d/*
+  sway  rootfs/sway/etc/sway/config, then etc/sway/config.d/* (bindsym, and
+        bindcode for the keycodes in KEYCODES)
   i3    rootfs/i3/etc/i3/config, then etc/i3/config.d/*
   niri  rootfs/niri/etc/niri/config.kdl (the binds block)
   cosmic  tools/shortcuts-cosmic.txt: COSMIC keeps its defaults upstream, so
@@ -63,6 +64,9 @@ KEYS = {
     "bracketright": "]", "page_down": "Page Down", "page_up": "Page Up",
     "backslash": "\\", "semicolon": ";", "apostrophe": "'", "grave": "`",
 }
+
+# bindcode keycodes (X11 and xkb numbering) -> the key's name on the sheet.
+KEYCODES = {"49": "`"}  # the key above Tab
 
 HELP_RE = re.compile(r"^\s*(?:#|//)\s*help(-section|-row|\+)?:\s*(.*?)\s*$")
 
@@ -160,9 +164,15 @@ def parse_i3(paths):
         elif s.startswith("#"):
             c.comment(s)
         else:
-            m = re.match(r"^bindsym\s+((?:--\S+\s+)*)(\S+)\s", s + " ")
+            m = re.match(r"^(bindsym|bindcode)\s+((?:--\S+\s+)*)(\S+)\s", s + " ")
             if m:
-                c.binding(expand(m.group(2)))
+                combo = expand(m.group(3))
+                if m.group(1) == "bindcode":
+                    mods, _, code = combo.rpartition("+")
+                    if code not in KEYCODES:
+                        raise Error("bindcode %r: add keycode %s to KEYCODES" % (combo, code))
+                    combo = (mods + "+" if mods else "") + KEYCODES[code]
+                c.binding(combo)
             else:
                 c.reset()
     return c

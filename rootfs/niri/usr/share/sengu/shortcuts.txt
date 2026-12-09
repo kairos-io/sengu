@@ -8,6 +8,8 @@ Basics	Super + ;	Emoji picker: copies the chosen emoji
 Basics	Super + Ctrl + V	Clipboard history: copy an earlier entry again
 Basics	Super + Q / Super + Shift + Q	Close the focused window
 Basics	Super + Shift + E	Power menu: lock, log out, reboot, power off
+Windows	Alt + Tab / Alt + Shift + Tab	Switch apps (Shift goes back)
+Windows	Alt + `	Switch between the windows of one app
 Windows	Super + arrows / H J K L	Move focus between columns and windows
 Windows	Super + Ctrl + arrows / H J K L	Move the window or column
 Windows	Super + [ / ]	Pull a window into or out of the column

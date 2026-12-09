@@ -447,6 +447,11 @@ jobs:
         shell: bash
         run: test/launcher/check-launcher.sh "${DESKTOP}-desktop:dev" "$DESKTOP"
 
+      - name: Check the window switcher
+        if: matrix.desktop != 'server'
+        shell: bash
+        run: test/switcher/check-switcher.sh "${DESKTOP}-desktop:dev" "$DESKTOP"
+
       # Bluetooth audio: every PipeWire bluez5 codec plugin and its libraries.
       - name: Check Bluetooth audio codecs
         if: matrix.desktop != 'server'

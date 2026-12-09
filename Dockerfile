@@ -7218,6 +7218,40 @@ COPY --from=launcher-build /out/x11/sengu-launcher /usr/bin/sengu-launcher
 FROM scratch AS launcher-server
 FROM launcher-${DESKTOP} AS launcher
 
+# The window switcher (cmd/sengu-switcher), Alt+Tab with app icons and window
+# pictures, a daemon the session starts (`sengu-switcher --daemon`) and the
+# key bindings call through `sengu switcher`. Built as the launcher: on
+# welcome-build, the tests on stock Gio first, the X11 build (i3) on stock
+# Gio, then the Wayland build (sway, COSMIC, niri) on gio-patched's /gio,
+# whose 0002 (unmap and map again), 0003 (swap interval) and 0004 (Alt state
+# on keyboard enter, the key above Tab by its keycode) it needs. Its window
+# model and backends are pkg/switcher; it reads app names and icons through
+# pkg/launcher. COSMIC's helper, /usr/libexec/sengu-switcher-cosmic, comes
+# from the sengu-applets stage.
+FROM welcome-build AS switcher-build
+COPY pkg/launcher/ pkg/launcher/
+COPY pkg/switcher/ pkg/switcher/
+COPY cmd/sengu-switcher/ cmd/sengu-switcher/
+RUN CGO_ENABLED=1 SENGU_GUI_SKIP_SCREENSHOTS=1 go test -tags nox11,novulkan ./cmd/sengu-switcher ./pkg/switcher && \
+    CGO_ENABLED=1 go build -tags novulkan -trimpath -ldflags="-s -w" -o /out/x11/sengu-switcher ./cmd/sengu-switcher && \
+    { /out/x11/sengu-switcher --nonsense 2>/dev/null; [ $? -eq 2 ]; }
+COPY --from=gio-patched /gio /gio
+RUN go mod edit -replace gioui.org=/gio && \
+    CGO_ENABLED=1 go build -tags sengugio,nox11,novulkan -trimpath -ldflags="-s -w" -o /out/wayland/sengu-switcher ./cmd/sengu-switcher
+RUN { /out/wayland/sengu-switcher --nonsense 2>/dev/null; [ $? -eq 2 ]; }
+
+FROM scratch AS switcher-sway
+COPY --from=switcher-build /out/wayland/sengu-switcher /usr/bin/sengu-switcher
+FROM scratch AS switcher-cosmic
+COPY --from=switcher-build /out/wayland/sengu-switcher /usr/bin/sengu-switcher
+FROM scratch AS switcher-niri
+COPY --from=switcher-build /out/wayland/sengu-switcher /usr/bin/sengu-switcher
+FROM scratch AS switcher-i3
+COPY --from=switcher-build /out/x11/sengu-switcher /usr/bin/sengu-switcher
+# The server has no desktop and takes no switcher.
+FROM scratch AS switcher-server
+FROM switcher-${DESKTOP} AS switcher
+
 
 # ---------------------------------------------------------------------------
 # sengu-update: release checker, desktop notifier, `kairos-agent upgrade`
@@ -7454,6 +7488,18 @@ RUN chmod 1777 /tmp; \
       f=/usr/share/cosmic/com.system76.CosmicSettings.Shortcuts/v1/system_actions; \
       sed -i -E 's/"playerctl (play-pause|next|previous)"/"sengu-media-key \1"/' "$f" || exit 1; \
       grep -q '"sengu-media-key play-pause"' "$f" && ! grep -q playerctl "$f" || exit 1; \
+      # Alt+Tab and Alt+Shift+Tab are COSMIC's WindowSwitcher and
+      # WindowSwitcherPrevious system actions (Super+Tab too); they run the
+      # Sengu switcher instead of cosmic-launcher's list, as on every
+      # variant. The build fails if upstream renames the actions or changes
+      # their commands.
+      sed -i \
+        -e 's/WindowSwitcher: "cosmic-launcher alt-tab"/WindowSwitcher: "sengu switcher next"/' \
+        -e 's/WindowSwitcherPrevious: "cosmic-launcher shift-alt-tab"/WindowSwitcherPrevious: "sengu switcher previous"/' \
+        "$f" || exit 1; \
+      grep -qF 'WindowSwitcher: "sengu switcher next",' "$f" || exit 1; \
+      grep -qF 'WindowSwitcherPrevious: "sengu switcher previous",' "$f" || exit 1; \
+      ! grep -q 'cosmic-launcher.*alt-tab' "$f" || exit 1; \
       # Super+Escape opens the Sengu menu, as in every variant. COSMIC binds
       # it to the screen lock, which moves to Super+Alt+L, the lock key of the
       # other variants (Super+Alt+Right still moves to the output on the right).
@@ -7480,6 +7526,23 @@ RUN chmod 1777 /tmp; \
       [ "$(grep -cF '(modifiers: [Super], key: "semicolon")' "$f")" -eq 1 ] || exit 1; \
       grep -qF '(modifiers: [Super], key: "semicolon"): Spawn("sengu-emoji"),' "$f" || exit 1; \
       [ "$(grep -cF '(modifiers: [Super, Ctrl], key: "v"): Spawn("sengu-clipboard"),' "$f")" -eq 1 ] || exit 1; \
+      # Alt+` (the key above Tab) shows the switcher on the windows of the
+      # focused app, as in every variant. cosmic-comp at epoch-1.11.0 matches
+      # a binding by keysym only (a keycode-only binding would be read as a
+      # bare Alt binding), so the key is bound by the keysym it has on the
+      # shipped layouts: grave (US), backslash (Italian), masculine
+      # (Spanish). COSMIC binds none of them; the build fails if upstream
+      # starts to.
+      for k in grave backslash masculine; do \
+        ! grep -qF "(modifiers: [Alt], key: \"$k\")" "$f" || exit 1; \
+      done; \
+      sed -i 's/\((modifiers: \[Super\], key: "Escape"): Spawn("sengu-menu"),\)/\1\n    (modifiers: [Alt], key: "grave"): Spawn("sengu switcher app-windows"),\n    (modifiers: [Alt], key: "backslash"): Spawn("sengu switcher app-windows"),\n    (modifiers: [Alt], key: "masculine"): Spawn("sengu switcher app-windows"),/' "$f" || exit 1; \
+      [ "$(grep -cF '(modifiers: [Alt], key: "grave")' "$f")" -eq 1 ] || exit 1; \
+      [ "$(grep -cF '(modifiers: [Alt], key: "backslash")' "$f")" -eq 1 ] || exit 1; \
+      [ "$(grep -cF '(modifiers: [Alt], key: "masculine")' "$f")" -eq 1 ] || exit 1; \
+      grep -qF '(modifiers: [Alt], key: "grave"): Spawn("sengu switcher app-windows"),' "$f" || exit 1; \
+      grep -qF '(modifiers: [Alt], key: "backslash"): Spawn("sengu switcher app-windows"),' "$f" || exit 1; \
+      grep -qF '(modifiers: [Alt], key: "masculine"): Spawn("sengu switcher app-windows"),' "$f" || exit 1; \
       # start-cosmic imports SSH_AUTH_SOCK into the user's systemd, but
       # gnome-keyring is built without its SSH agent, so the variable is
       # unset and systemctl prints "Environment variable $SSH_AUTH_SOCK not
@@ -7631,6 +7694,10 @@ COPY --from=system / /
 # Sengu Launcher, the variant's build (launcher-${DESKTOP}). The sessions
 # start `sengu-launcher --daemon`; Dockerfile.agent removes it.
 COPY --from=launcher / /
+# The window switcher, the variant's build (switcher-${DESKTOP}). The
+# sessions start `sengu-switcher --daemon` and bind Alt+Tab to `sengu
+# switcher`; Dockerfile.agent removes it.
+COPY --from=switcher / /
 # libX11's Compose tables, data only. libxkbcommon reads them for the locale,
 # and Gio stops ("xkb_compose_table_new_from_locale failed") without them;
 # they also make dead keys work in the GUI. Only i3 ships libX11 itself.

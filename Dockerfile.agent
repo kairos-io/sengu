@@ -264,6 +264,18 @@ RUN rm -f /usr/bin/sengu-launcher /etc/xdg/autostart/sengu-launcher.desktop && \
         -e '/sengu-launcher/d' /etc/i3/config && \
     ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-launcher' && \
     ! grep -qi 'launcher' /etc/i3/config
+# No window switcher either, as no launcher: the appliance takes none of
+# Sengu's panels. The binary, COSMIC's helper (an i3 image has none; removed
+# in case), the autostart file and the i3 lines that start it, bind Alt+Tab
+# and float it go, with the comments above them. `sengu switcher` stays in
+# the sengu binary and fails with nothing to start.
+RUN rm -f /usr/bin/sengu-switcher /usr/libexec/sengu-switcher-cosmic /etc/xdg/autostart/sengu-switcher.desktop && \
+    sed -i -e '/^# The window switcher on Alt+Tab/,/sengu-switcher/d' \
+        -e '/^# The switcher is a borderless panel/,/sengu-switcher/d' \
+        -e '/^# Alt+Tab: the window switcher/,/sengu switcher app-windows/d' \
+        -e '/sengu-switcher/d' -e '/sengu switcher/d' /etc/i3/config && \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q -e 'sengu-switcher' -e 'sengu switcher' && \
+    ! grep -qi 'switcher' /etc/i3/config
 RUN rm -f /usr/bin/sengu-system /usr/share/applications/sengu-system.desktop \
       /usr/share/icons/hicolor/scalable/apps/sengu-system.svg && \
     sed -i -e '/sengu-system/d' /etc/i3/config && \

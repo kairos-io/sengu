@@ -125,6 +125,45 @@ result here. Inside the panel the switcher matches the key by its
 hardware code, not its character; the hint line shows the layout's own
 symbol of that key.
 
+Result (Task 9, read from upstream source at the versions the image
+builds, not in a session): **neither accepts a keycode**, so both bind
+`grave`, `backslash` and `masculine` with Alt.
+
+- **niri v26.04** (`NIRI_VERSION` in the Dockerfile): `Key::from_str` in
+  `niri-config/src/binds.rs` takes the last `+` part as a mouse or wheel
+  trigger name or else as a keysym name (`keysym_from_name`,
+  case-insensitive); `Trigger` has a `Keysym` variant and no keycode one.
+  `find_bind` in `src/input/mod.rs` matches `Trigger::Keysym` of the
+  event's `raw_latin_sym_or_raw_current_sym()` (the unshifted keysym of
+  the key, or the first Latin one across the configured layouts), so
+  `Alt+backslash` fires on the Italian key above Tab and `Alt+masculine`
+  on the Spanish one. niri 26.04 also has its own recent-windows switcher
+  on by default (`niri-config/src/recent_windows.rs`: Alt+Tab, Alt+grave
+  and the same with Mod); general binds win over it
+  (`make_binds_iter`), and `rootfs/niri/etc/niri/config.kdl` turns it off
+  (`recent-windows { off }`) so Super+Tab does not open a second switcher.
+- **COSMIC epoch-1.11.0**: cosmic-comp pins cosmic-settings-config at
+  pop-os/cosmic-settings-daemon `e37160f14d1e` (its `Cargo.lock`), whose
+  `Binding` has a `keycode: Option<u32>` field next to `key`, but
+  cosmic-comp's `src/input/mod.rs` never reads it: a shortcut matches only
+  when `binding.key` is `Some` and equals one of the event's `raw_syms()`
+  or its `raw_latin_sym_or_raw_current_sym()`, and a binding whose `key`
+  is `None` is treated as a modifier-only binding. A keycode-only
+  `(modifiers: [Alt], keycode: 49)` would therefore fire on a bare Alt
+  release. The Dockerfile adds three `defaults` lines instead:
+  `(modifiers: [Alt], key: "grave" | "backslash" | "masculine"):
+  Spawn("sengu switcher app-windows")`, each guarded to appear once.
+  COSMIC's `keybindings.ron` also binds Super+Tab and Super+Shift+Tab to
+  the same two system actions, so they now run the Sengu switcher too;
+  with Alt up when the panel takes the keyboard, it switches at once to
+  the previous app, as a quick Alt+Tab does.
+
+The cost of binding by keysym: on a US layout Alt+\ (the key above
+Enter) also opens the windows row, and on any layout whose key above Tab
+is none of the three (German: `asciicircum`), Alt+` does nothing on niri
+and COSMIC; inside the panel the key still works (matched by keycode,
+Gio patch 0004).
+
 ### Order and grouping
 
 - Apps are grouped by app ID (Wayland `app_id`, X11 `WM_CLASS` instance;
@@ -257,7 +296,7 @@ COSMIC, as the launcher picks them.
 |---|---|---|---|
 | sway | `bindsym Mod1+Tab exec sengu switcher next` etc. in the config, with `# help:` lines | rule: floating, no border, app ID `sengu-switcher` | nothing (new) |
 | i3 | same with `exec --no-startup-id` | rule: floating, no border, class `sengu-switcher` | nothing (new) |
-| niri | `Alt+Tab { spawn "sengu" "switcher" "next"; }` etc. with `// help:` lines | rule: no focus ring or border, floating, as the launcher's | the Noctalia `window-switcher` lines |
+| niri | `Alt+Tab { spawn "sengu" "switcher" "next"; }` etc. with `// help:` lines; Alt+` as `Alt+grave`, `Alt+backslash`, `Alt+masculine` (see "The ` key") | rule: no focus ring, border or shadow, floating (niri centres it), as the launcher's | the Noctalia `window-switcher` lines, and niri's own `recent-windows` switcher (turned off) |
 | COSMIC | the `WindowSwitcher` and `WindowSwitcherPrevious` system actions point at `sengu switcher next` and `previous` (Dockerfile `sed` with a `grep` guard that fails the build when upstream renames them, as the playerctl edit does); Alt+` added in the shortcuts `defaults` (guarded like Super+;) | cosmic-comp patches 0008 (placement: centred on the focused output) and 0009 (not a toplevel: not in the dock, the panel title, the overview or its own list) extended to the app ID `sengu-switcher` | cosmic-launcher's alt-tab (cosmic-launcher stays installed) |
 
 Two builds as the launcher: Wayland (`-tags sengugio,nox11,novulkan`,

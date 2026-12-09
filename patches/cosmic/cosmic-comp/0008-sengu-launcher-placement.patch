@@ -1,76 +1,81 @@
-From 288107607933e8307b52c49f8242e98d0c92cef1 Mon Sep 17 00:00:00 2001
+From 332cdf7a20dee35e094a8824bea6d2e422b94c10 Mon Sep 17 00:00:00 2001
 From: Ettore Di Giacinto <mudler@kairos.io>
 Date: Fri, 4 Dec 2026 22:24:36 +0000
-Subject: [PATCH] Sengu: open the launcher centred near the top
+Subject: [PATCH] Sengu: open the launcher and the switcher where they belong
 
 What: a window with the app id sengu-launcher (the Super+Esc launcher,
-cmd/sengu-launcher in Sengu) has its window geometry where cosmic-comp
-puts the first window on an empty workspace: centred horizontally, its
-top at most an eighth of the output's non-exclusive zone down
-(sengu_launcher_position). It gets that place every time it maps, ahead
-of the place it had when it was last shown, and it never joins the spawn
+cmd/sengu-launcher in Sengu) or sengu-switcher (the Alt+Tab window
+switcher, cmd/sengu-switcher) has its window geometry centred
+horizontally on the output's non-exclusive zone (sengu_panel_position):
+the launcher where cosmic-comp puts the first window on an empty
+workspace, its top at most an eighth of the zone down, the switcher in
+the middle of the zone. It gets that place every time it maps, ahead of
+the place it had when it was last shown, and it never joins the spawn
 order, so the windows that open after it cascade as if it had not been
 there. A position the caller passes (a window moved between workspaces)
-still wins at map time. FloatingLayout::refresh then puts the launcher
-back whenever its geometry is somewhere else: the launcher sets its
-window geometry (the panel, inside a transparent margin) a frame after it
-maps, so the place picked at map time, from the whole surface, is off by
-the margin.
+still wins at map time. FloatingLayout::refresh then puts the panel back
+whenever its geometry is somewhere else: both set their window geometry
+(the panel, inside a transparent margin) a frame after they map, and the
+switcher's panel changes size with its content, so the place picked at
+map time, from the whole surface, is off.
 
-Why: the launcher is a Gio window, and Gio has no layer-shell, so it
-cannot place itself. cosmic-comp cascades a new floating window off the
+Why: both are Gio windows, and Gio has no layer-shell, so they cannot
+place themselves. cosmic-comp cascades a new floating window off the
 last one it opened (48 px down, to one side) and maps a window that was
 hidden again where it was. So the launcher opened beside whichever
 window had opened last, a different place each time. sway, i3 and niri
-centre it with a window rule; cosmic-comp at epoch-1.11.0 has no rule
+place them with a window rule; cosmic-comp at epoch-1.11.0 has no rule
 for a position.
 
 Made against: pop-os/cosmic-comp epoch-1.11.0, on top of Sengu's
 patches 0001-0007.
 ---
- src/shell/layout/floating/mod.rs | 49 ++++++++++++++++++++++++++++++++
- 1 file changed, 49 insertions(+)
+ src/shell/layout/floating/mod.rs | 61 ++++++++++++++++++++++++++++++++
+ 1 file changed, 61 insertions(+)
 
 diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
-index 724f02c..4f9f9f8 100644
+index 724f02c..c3b27c1 100644
 --- a/src/shell/layout/floating/mod.rs
 +++ b/src/shell/layout/floating/mod.rs
-@@ -534,7 +534,13 @@ impl FloatingLayout {
+@@ -534,7 +534,15 @@ impl FloatingLayout {
              win_geo.size.h = std::cmp::min(win_geo.size.h, output_geometry.size.h);
          }
  
-+        // Sengu: the Super+Esc launcher opens where sengu_launcher_position
-+        // says, every time it maps, and never joins the spawn order, so it
-+        // does not move the cascade of the windows that open after it.
-+        let sengu_launcher = is_sengu_launcher(&mapped)
-+            .then(|| sengu_launcher_position(output_geometry, win_geo.size.as_logical()).as_local());
++        // Sengu: the Super+Esc launcher and the Alt+Tab switcher open where
++        // sengu_panel_position says, every time they map, and never join the
++        // spawn order, so they do not move the cascade of the windows that
++        // open after them.
++        let sengu_panel = is_sengu_panel(&mapped).then(|| {
++            sengu_panel_position(&mapped, output_geometry, win_geo.size.as_logical()).as_local()
++        });
          let position = position
-+            .or(sengu_launcher)
++            .or(sengu_panel)
              .or_else(|| last_geometry.map(|g| g.loc))
              .or_else(|| {
                  anchor.map(|anchor| centered_on(win_geo.size, anchor, output_geometry.as_local()))
-@@ -1457,6 +1463,30 @@ impl FloatingLayout {
+@@ -1457,6 +1465,31 @@ impl FloatingLayout {
      pub fn refresh(&mut self) {
          self.space.refresh();
  
-+        // Sengu: the launcher sets its window geometry (the panel, inside a
-+        // transparent margin) only after it maps, so the place picked at map
-+        // time, from the whole surface, is off by the margin. Put it back
-+        // whenever its geometry is not where sengu_launcher_position says.
++        // Sengu: the launcher and the switcher set their window geometry (the
++        // panel, inside a transparent margin) only after they map, and the
++        // switcher's panel changes size with its content, so the place picked
++        // at map time, from the whole surface, is off by the margin. Put them
++        // back whenever their geometry is not where sengu_panel_position says.
 +        let output = self.space.outputs().next().cloned();
 +        if let Some(output) = output {
 +            let zone = layer_map_for_output(&output).non_exclusive_zone();
-+            let launchers = self
++            let panels = self
 +                .space
 +                .elements()
-+                .filter(|e| is_sengu_launcher(e))
++                .filter(|e| is_sengu_panel(e))
 +                .cloned()
 +                .collect::<Vec<_>>();
-+            for mapped in launchers {
++            for mapped in panels {
 +                let Some(geo) = self.space.element_geometry(&mapped) else {
 +                    continue;
 +                };
-+                let want = sengu_launcher_position(zone, geo.size);
++                let want = sengu_panel_position(&mapped, zone, geo.size);
 +                if geo.loc != want {
 +                    self.space.map_element(mapped, want, false);
 +                }
@@ -80,26 +85,35 @@ index 724f02c..4f9f9f8 100644
          if let Some(pos) = self.spawn_order.iter().position(|w| !w.alive()) {
              self.spawn_order.truncate(pos);
          }
-@@ -1859,3 +1889,22 @@ impl FloatingLayout {
+@@ -1859,3 +1892,31 @@ impl FloatingLayout {
          (g.0 as i32, g.1 as i32)
      }
  }
 +
-+/// Sengu: the Super+Esc launcher (cmd/sengu-launcher in Sengu) has no
-+/// layer-shell, so the compositor places it.
-+fn is_sengu_launcher(mapped: &CosmicMapped) -> bool {
-+    mapped.active_window().app_id() == "sengu-launcher"
++/// Sengu: Sengu's panels, the Super+Esc launcher (cmd/sengu-launcher in
++/// Sengu) and the Alt+Tab window switcher (cmd/sengu-switcher), have no
++/// layer-shell, so the compositor places them.
++fn is_sengu_panel(mapped: &CosmicMapped) -> bool {
++    matches!(
++        mapped.active_window().app_id().as_str(),
++        "sengu-launcher" | "sengu-switcher"
++    )
 +}
 +
-+/// Sengu: where the launcher's window geometry goes in `zone` (the
-+/// output's non-exclusive zone): where a first window on an empty workspace
-+/// would, centred, its top at most an eighth of the zone down.
-+fn sengu_launcher_position(
++/// Sengu: where a panel's window geometry goes in `zone` (the output's
++/// non-exclusive zone), centred horizontally. The launcher goes where a first
++/// window on an empty workspace would, its top at most an eighth of the zone
++/// down; the switcher goes in the middle of the zone.
++fn sengu_panel_position(
++    mapped: &CosmicMapped,
 +    zone: Rectangle<i32, Logical>,
 +    size: Size<i32, Logical>,
 +) -> Point<i32, Logical> {
-+    Point::from((
-+        zone.loc.x + zone.size.w / 2 - size.w / 2,
-+        zone.loc.y + (zone.size.h / 2 - size.h / 2).min(zone.size.h / 8),
-+    ))
++    let centred = zone.size.h / 2 - size.h / 2;
++    let top = if mapped.active_window().app_id() == "sengu-switcher" {
++        centred
++    } else {
++        centred.min(zone.size.h / 8)
++    };
++    Point::from((zone.loc.x + zone.size.w / 2 - size.w / 2, zone.loc.y + top))
 +}

@@ -297,6 +297,8 @@ spawn-at-startup "sengu-noctalia"
 spawn-at-startup "sengu-welcome" "--login"
 // Sengu Launcher, the Super+Esc panel: a daemon that shows on demand.
 spawn-at-startup "sengu-launcher" "--daemon"
+// The window switcher on Alt+Tab: a daemon that shows on demand.
+spawn-at-startup "sengu-switcher" "--daemon"
 // Not on the live desktop (sengu-not-live). Noctalia's idle lock is off by
 // default and Sengu does not turn it on, so there is no lock line to gate.
 spawn-at-startup "sengu-not-live" "sengu-update" "tray"
@@ -447,6 +449,28 @@ window-rule {
     draw-border-with-background false
 }
 
+// The window switcher (Alt+Tab) is a transparent panel in the middle of the
+// screen, as the launcher: floating (niri centres it), no corner clipping,
+// shadow, border or focus ring, so only its own drawing shows and its clear
+// first frame never shows in a window picture.
+window-rule {
+    match app-id="^sengu-switcher$"
+    open-floating true
+    open-focused true
+    geometry-corner-radius 0
+    clip-to-geometry false
+    shadow { off; }
+    focus-ring { off; }
+    border { off; }
+    draw-border-with-background false
+}
+
+// niri's own recent-windows switcher is off: Alt+Tab is the Sengu switcher,
+// as on the other desktops, and Super+Tab stays free.
+recent-windows {
+    off
+}
+
 // The blurred wallpaper Noctalia draws for niri's overview.
 layer-rule {
     match namespace="^noctalia-backdrop"
@@ -509,7 +533,17 @@ binds {
     // Noctalia records the clipboard; this opens its history panel.
     // help: Clipboard history: copy an earlier entry again
     Mod+Ctrl+V hotkey-overlay-title="Clipboard History" { spawn "sengu-clipboard"; }
-    Alt+Tab { spawn-sh "noctalia msg window-switcher hold"; }
+    // The window switcher (sengu-switcher). niri binds by keysym only, so
+    // the key above Tab is bound by the keysym it has on the shipped
+    // layouts: grave (US), backslash (Italian), masculine (Spanish).
+    // help-section: Windows
+    // help+: Switch apps (Shift goes back)
+    Alt+Tab hotkey-overlay-title="Switch Apps" { spawn "sengu" "switcher" "next"; }
+    Alt+Shift+Tab hotkey-overlay-title=null { spawn "sengu" "switcher" "previous"; }
+    // help: Switch between the windows of one app
+    Alt+grave hotkey-overlay-title="Switch Windows of the App" { spawn "sengu" "switcher" "app-windows"; }
+    Alt+backslash hotkey-overlay-title=null { spawn "sengu" "switcher" "app-windows"; }
+    Alt+masculine hotkey-overlay-title=null { spawn "sengu" "switcher" "app-windows"; }
     // help-section: System
     // help: Lock the screen
     Super+Alt+L hotkey-overlay-title="Lock the Screen" { spawn-sh "sengu-not-live noctalia msg session lock"; }

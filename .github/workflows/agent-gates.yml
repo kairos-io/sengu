@@ -203,6 +203,10 @@ jobs:
         shell: bash
         run: test/launcher/check-launcher.sh agent-desktop:dev agent
 
+      - name: No window switcher in the image
+        shell: bash
+        run: test/switcher/check-switcher.sh agent-desktop:dev agent
+
       - name: No SSH agent in the image
         shell: bash
         run: test/keyring/check-ssh-agent.sh agent-desktop:dev
