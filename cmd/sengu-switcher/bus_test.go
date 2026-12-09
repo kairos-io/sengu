@@ -107,18 +107,29 @@ type fakeWindow struct {
 	dropped bool
 	// noHidden: the window acks but never says it unmapped.
 	noHidden bool
+	// holdPresent, when set, delays each show's "first frame presented"
+	// until the test closes it (a slow first frame).
+	holdPresent chan struct{}
 }
 
 func (w *fakeWindow) post(c winCmd) {
 	w.mu.Lock()
 	w.cmds = append(w.cmds, c)
-	wedged, noHidden := w.wedged, w.noHidden
+	wedged, noHidden, hold := w.wedged, w.noHidden, w.holdPresent
 	w.mu.Unlock()
 	if !wedged {
 		go func() {
 			w.d.post(msg{kind: msgAck, w: w, seq: c.seq})
 			if !c.show && !noHidden {
 				w.d.post(msg{kind: msgHidden, w: w, seq: c.seq})
+			}
+			if c.show {
+				// The daemon counts only the map's: every show says
+				// its frame is presented.
+				if hold != nil {
+					<-hold
+				}
+				w.d.post(msg{kind: msgPresented, w: w, seq: c.seq})
 			}
 		}()
 	}
@@ -189,21 +200,61 @@ func (c *fakeClock) add(d time.Duration) {
 	c.mu.Unlock()
 }
 
-// timers keeps the daemon's timers until the test fires them.
+// timers keeps the daemon's timers until the test fires them. With now
+// set, each timer also records when it is due, for advance.
 type timers struct {
-	mu sync.Mutex
-	ts []timer
+	mu  sync.Mutex
+	ts  []timer
+	now func() time.Time
 }
 
 type timer struct {
-	d time.Duration
-	f func()
+	d   time.Duration
+	f   func()
+	due time.Time
 }
 
 func (t *timers) after(d time.Duration, f func()) {
 	t.mu.Lock()
-	t.ts = append(t.ts, timer{d, f})
+	x := timer{d: d, f: f}
+	if t.now != nil {
+		x.due = t.now().Add(d)
+	}
+	t.ts = append(t.ts, x)
 	t.mu.Unlock()
+}
+
+// advance moves clk by d, running the due timers one at a time in the
+// order they fall due, as real time would, and giving the daemon's loop a
+// moment after each to take what it posted (and arm new timers).
+func (t *timers) advance(clk *fakeClock, d time.Duration) {
+	end := clk.now().Add(d)
+	for {
+		time.Sleep(20 * time.Millisecond)
+		t.mu.Lock()
+		best := -1
+		for i, x := range t.ts {
+			if !x.due.After(end) && (best < 0 || x.due.Before(t.ts[best].due)) {
+				best = i
+			}
+		}
+		if best < 0 {
+			t.mu.Unlock()
+			clk.mu.Lock()
+			clk.t = end
+			clk.mu.Unlock()
+			return
+		}
+		x := t.ts[best]
+		t.ts = append(t.ts[:best:best], t.ts[best+1:]...)
+		t.mu.Unlock()
+		clk.mu.Lock()
+		if x.due.After(clk.t) {
+			clk.t = x.due
+		}
+		clk.mu.Unlock()
+		x.f()
+	}
 }
 
 // fire runs the pending timers of duration d.
@@ -264,6 +315,7 @@ type rig struct {
 func newRig(t *testing.T, be *fakeBackend, stock bool) *rig {
 	t.Helper()
 	r := &rig{be: be, h: &fakeHost{}, tm: &timers{}, clk: &fakeClock{t: time.Unix(1000, 0)}}
+	r.tm.now = r.clk.now
 	r.d = newDaemon(be, r.h)
 	r.d.now = r.clk.now
 	r.d.after = r.tm.after
@@ -1120,4 +1172,67 @@ func TestFocusWatchdogOfAnOldSessionDoesNothing(t *testing.T) {
 	if last, _ := w.last(); !last.show {
 		t.Fatal("the old session's watchdog ended the new session")
 	}
+}
+
+// A wedged window never takes its map, so it cannot present a frame or get
+// the keyboard. Run in real time order, the wedge watchdog (1 s) replaces
+// it; the focus watchdog commits nothing blind, and the new window's own
+// watchdog counts from its first frame.
+func TestWedgedWindowIsReplacedNotBlindCommitted(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	r.h.wedged = 1
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	first := r.win(t, 0)
+	cmdWhere(t, first, "the map", func(c winCmd) bool { return c.show })
+	r.tm.advance(r.clk, windowWedgeTimeout)
+	second := r.win(t, 1)
+	if !first.isDropped() {
+		t.Fatal("the wedged window was not dropped")
+	}
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v before the new window had a chance", got)
+	}
+	cmdWhere(t, second, "the map on the new window", func(c winCmd) bool { return c.show })
+	// The new window takes the keyboard within its watchdog: the session
+	// goes on and Alt's release commits.
+	r.tm.advance(r.clk, focusWatchdog/2)
+	r.d.post(msg{kind: msgFocusIn, w: second})
+	r.tm.advance(r.clk, focusWatchdog)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v while Alt is held", got)
+	}
+	if c, _ := second.last(); !c.show {
+		t.Fatal("the session ended")
+	}
+	r.d.post(msg{kind: msgKey, key: switcher.Key{Code: switcher.KeyAlt, Release: true}})
+	waitFor(t, "the commit", func() bool { return len(r.be.focusedIDs()) == 1 })
+}
+
+// A slow first frame: the window took the map at once but presents its
+// first frame only after 600 ms. Nothing is committed before that, and the
+// watchdog's 500 ms count from the presented frame.
+func TestSlowFirstFrameDoesNotCommitEarly(t *testing.T) {
+	r := newRig(t, newFakeBackend(threeWindows()...), false)
+	w := r.win(t, 0) // the prewarmed window
+	hold := make(chan struct{})
+	w.mu.Lock()
+	w.holdPresent = hold
+	w.mu.Unlock()
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	cmdWhere(t, w, "the map", func(c winCmd) bool { return c.show })
+	r.tm.advance(r.clk, 600*time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("committed %v before the first frame was presented", got)
+	}
+	close(hold)
+	time.Sleep(20 * time.Millisecond)
+	r.tm.advance(r.clk, focusWatchdog-100*time.Millisecond)
+	if got := r.be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("committed %v 400 ms after the first frame", got)
+	}
+	// Still no keyboard 500 ms after the frame: behind a fullscreen
+	// window. Now it commits.
+	r.tm.advance(r.clk, 100*time.Millisecond)
+	waitFor(t, "the commit", func() bool { return len(r.be.focusedIDs()) == 1 })
+	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
 }

@@ -289,7 +289,8 @@ COSMIC, as the launcher picks them.
   3. The window never gets the keyboard. sway gives no focus to a window
      that a fullscreen window hides, so after Alt+Tab over a fullscreen
      window the release goes to that window. A focus watchdog in the
-     daemon (`focusWatchdog`, 500 ms after the window maps) commits the
+     daemon (`focusWatchdog`, 500 ms after the map's first frame is presented;
+     a map the window never took is left to the wedge watchdog) commits the
      selection when no focus-in came, as if Alt were already up: the user
      asked to switch, and focusing a window leaves the fullscreen one on
      sway and i3. It is not armed while the i3 grab reads the keys. In

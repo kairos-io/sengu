@@ -204,6 +204,10 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		// on screen; focused: it had the keyboard in this session.
 		have, mapped, focused, started, warmed bool
 		fitted                                 image.Point
+		// present is the map command whose first frame is not
+		// presented yet (0: none); the daemon's focus watchdog
+		// counts from that frame.
+		present uint64
 	)
 	// The pointer names a tile by its IDs in the view drawn (cur), so a
 	// window that closed since then cannot turn a click into its
@@ -220,7 +224,7 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 	take := func(c winCmd) {
 		d.post(msg{kind: msgAck, w: gw, seq: c.seq})
 		if !c.show {
-			have, focused = false, false
+			have, focused, present = false, false, 0
 			forgetView(&cur, u, &ops)
 			if mapped && canHide(w) {
 				setVisible(w, false)
@@ -238,6 +242,7 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		cur, have = c, true
 		if !mapped {
 			mapped, focused = true, false
+			present = c.seq
 			setVisible(w, true)
 		}
 		w.Invalidate()
@@ -316,6 +321,10 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 				fitWindow(w, gtx.Metric, u.Panel().Size(), &fitted)
 			}
 			e.Frame(gtx.Ops)
+			if have && present != 0 {
+				d.post(msg{kind: msgPresented, w: gw, seq: present})
+				present = 0
+			}
 		}
 	}
 }

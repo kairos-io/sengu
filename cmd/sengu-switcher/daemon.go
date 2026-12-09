@@ -50,11 +50,16 @@ const (
 // app, and without this the session would stay open, unseen, for good.
 // When it fires the daemon commits the selection, as if the window had got
 // the keyboard with Alt already up: the user pressed Alt+Tab to switch,
-// and on sway and i3 focusing a window leaves the fullscreen one. It is
-// well above the time a desktop takes to focus a mapped window, so a
-// normal session never sees it; on i3 it waits while the daemon holds or
-// is still taking its keyboard grab, which reads the keys wherever the
-// focus is.
+// and on sway and i3 focusing a window leaves the fullscreen one.
+//
+// It counts from the map's first presented frame (msgPresented), not from
+// the command's post: the compositor can only give the keyboard to a
+// window that is mapped, and a new window's first frame (a new
+// connection, EGL and fonts on llvmpipe) can take long. A map the window
+// never took is the wedge watchdog's (msgWedge), which makes a new window;
+// that window arms its own focus watchdog when it presents. On i3 it is
+// not armed while the daemon holds or is still taking its keyboard grab,
+// which reads the keys wherever the focus is.
 const focusWatchdog = 500 * time.Millisecond
 
 // pictureW is the widest picture asked of a capture: the card at 2x.
@@ -125,6 +130,8 @@ const (
 	// msgFocusWatch: the focus watchdog of session sess, armed by the map
 	// seq, fired.
 	msgFocusWatch
+	// msgPresented: window w presented the first frame of the map seq.
+	msgPresented
 )
 
 type msg struct {
@@ -226,11 +233,15 @@ type daemon struct {
 	restoring uint64
 	hideSeq   uint64
 
-	// focusSeen says the live session's window got the keyboard;
-	// watchSeq names the focus watchdog that counts (the map that armed
-	// it); grabFailed says the session's keyboard grab could not be
-	// taken, so the window reads the keys.
+	// focusSeen says the live session's window got the keyboard; mapSeq
+	// is the command that last mapped the window, and presented says the
+	// window presented that map's first frame; watchSeq names the focus
+	// watchdog that counts (the map that armed it); grabFailed says the
+	// session's keyboard grab could not be taken, so the window reads the
+	// keys.
 	focusSeen  bool
+	mapSeq     uint64
+	presented  bool
 	watchSeq   uint64
 	grabFailed bool
 }
@@ -451,14 +462,25 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		// Without the real modifier state the window cannot tell an
 		// Alt already released from one still held: it waits for the
 		// release.
-		if d.live() {
+		if d.live() && (m.w == nil || m.w == d.win) {
+			// Only the current window's focus counts: a late one from
+			// a dropped window says nothing about the new one.
 			d.focusSeen = true
 		}
 		if d.live() && m.altKnown {
 			d.apply(d.sess.FocusIn(m.altDown, d.now()))
 		}
+	case msgPresented:
+		if m.w == d.win && m.seq == d.mapSeq && d.shown {
+			d.presented = true
+			d.watchFocus()
+		}
+		return
 	case msgFocusWatch:
-		if !d.live() || m.sess != d.sessGen || m.seq != d.watchSeq || d.focusSeen || !d.shown || !d.windowReadsKeys() {
+		// Never while the map is not taken: a wedged window is the wedge
+		// watchdog's to replace.
+		if !d.live() || m.sess != d.sessGen || m.seq != d.watchSeq || d.focusSeen || !d.shown ||
+			!d.presented || d.acked < d.mapSeq || !d.windowReadsKeys() {
 			return
 		}
 		// The window never got the keyboard (on sway: a fullscreen
@@ -572,7 +594,7 @@ func (d *daemon) begin(kind switcher.BeginKind) {
 		return
 	}
 	d.before, d.picked, d.closed = switcher.Window{}, false, map[string]bool{}
-	d.focusSeen, d.watchSeq, d.grabFailed = false, 0, false
+	d.focusSeen, d.grabFailed = false, false
 	for _, a := range d.model.Apps() {
 		for _, w := range a.Windows {
 			if w.Focused && d.before.ID == "" {
@@ -699,8 +721,9 @@ func (d *daemon) show(visible bool) {
 	w.post(winCmd{seq: seq, show: true, visible: visible, view: d.view()})
 	d.after(windowWedgeTimeout, func() { d.post(msg{kind: msgWedge, w: w, seq: seq}) })
 	if mapping {
-		d.focusSeen = false
-		d.watchFocus()
+		// The window must get the keyboard again; the focus watchdog
+		// starts when this map's first frame is presented.
+		d.focusSeen, d.presented, d.mapSeq = false, false, seq
 	}
 }
 
@@ -712,14 +735,14 @@ func (d *daemon) windowReadsKeys() bool {
 }
 
 // watchFocus arms the focus watchdog for the mapped window of the live
-// session, when the window reads the keys and has not had the keyboard
-// yet. A newer arming replaces it.
+// session, once the map's first frame is presented, when the window reads
+// the keys and has not had the keyboard yet. A newer arming replaces it.
 func (d *daemon) watchFocus() {
-	if !d.live() || !d.shown || d.focusSeen || !d.windowReadsKeys() {
+	if !d.live() || !d.shown || !d.presented || d.focusSeen || !d.windowReadsKeys() {
 		return
 	}
-	d.watchSeq = d.seq
-	gen, seq := d.sessGen, d.seq
+	d.watchSeq++
+	gen, seq := d.sessGen, d.watchSeq
 	d.after(focusWatchdog, func() { d.post(msg{kind: msgFocusWatch, sess: gen, seq: seq}) })
 }
 
