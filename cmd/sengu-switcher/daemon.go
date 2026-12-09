@@ -51,9 +51,9 @@ const pictureW = 2 * cardW
 //     session and the picture store. Everything else posts a msg to it.
 //   - the bus handlers (busObject) post msgBus and msgHide.
 //   - the backend's event stream is read by run itself.
-//   - captures run in Snapshots' goroutines (at a session's begin, and
-//     debounced after focus and workspace changes); each stored picture
-//     posts msgPicture.
+//   - captures run in Snapshots' goroutines (at a session's begin, and,
+//     except on COSMIC, debounced after focus and workspace changes); each
+//     stored picture posts msgPicture.
 //   - Focus and Close calls on the backend run in goroutines of their own.
 //   - the window's event loop (gioWindow.run) posts keys, focus changes,
 //     pointer picks, acks and its end; the daemon hands it a view, a
@@ -238,6 +238,12 @@ func newDaemon(be switcher.Backend, h host) *daemon {
 	d.snaps.Now = func() time.Time { return d.now() }
 	d.snaps.After = func(t time.Duration, f func()) { d.after(t, f) }
 	d.snaps.OnPicture = func(string) { d.post(msg{kind: msgPicture}) }
+	// COSMIC pictures any window when the switcher opens: the spec's
+	// debounced snapshots on focus and workspace changes are for sway,
+	// niri and i3, whose pictures are crops of the screen.
+	if lc, ok := be.(switcher.LiveCapturer); ok && lc.CapturesLive() {
+		d.snaps.OpenOnly = true
+	}
 	return d
 }
 

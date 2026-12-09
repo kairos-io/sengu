@@ -9,7 +9,8 @@ import (
 
 // Snapshots keeps the last picture of each window, in memory only, and
 // takes new ones: at once when a switcher session begins (CaptureNow), and
-// after a focus or workspace change, at most once per debounce. A picture
+// (unless OpenOnly) after a focus or workspace change, at most once per
+// debounce. A picture
 // goes when its window closes or leaves the list.
 //
 // The switcher's own panel must never be in a picture. The daemon tells
@@ -33,6 +34,12 @@ type Snapshots struct {
 	// OnPicture, when set, is called (on a capture's goroutine, no lock
 	// held) after a picture of id was stored.
 	OnPicture func(id string)
+	// OpenOnly takes pictures only when a session begins (CaptureNow),
+	// never after a focus or workspace change. It is for a desktop that
+	// pictures any window live (COSMIC): there the capture at open is
+	// enough, and one on each focus change would render every window
+	// offscreen each time. Set it before the first Event.
+	OpenOnly bool
 
 	capture  func(ctx context.Context, ids []string) <-chan Picture
 	debounce time.Duration
@@ -99,7 +106,9 @@ func (s *Snapshots) Event(e Event) {
 			}
 		}
 	case EvFocus, EvWorkspace:
-		s.schedule()
+		if !s.OpenOnly {
+			s.schedule()
+		}
 	}
 }
 

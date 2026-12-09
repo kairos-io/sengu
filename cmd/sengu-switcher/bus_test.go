@@ -905,3 +905,45 @@ func TestCancelRestoreWaitsForTheUnmap(t *testing.T) {
 		t.Fatal("a settle or bare timer was queued for a window that never unmapped")
 	}
 }
+
+// liveBackend is a fake desktop that pictures any window live, as COSMIC.
+type liveBackend struct{ *fakeBackend }
+
+func (liveBackend) CapturesLive() bool { return true }
+
+// COSMIC: a focus or workspace change takes no picture; the switcher's
+// opening still does, of every listed window.
+func TestLiveCaptureOnlyWhenTheSwitcherOpens(t *testing.T) {
+	fb := newFakeBackend(threeWindows()...)
+	r := &rig{be: fb, h: &fakeHost{}, tm: &timers{}, clk: &fakeClock{t: time.Unix(1000, 0)}}
+	r.d = newDaemon(liveBackend{fb}, r.h)
+	r.d.now, r.d.after = r.clk.now, r.tm.after
+	r.d.earlyMap, r.d.keep = true, true
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go r.d.run(ctx)
+	captures := func() int {
+		fb.mu.Lock()
+		defer fb.mu.Unlock()
+		return len(fb.captured)
+	}
+	waitFor(t, "the first list", func() bool { return fb.listCount() >= 1 })
+	fb.events <- switcher.Event{Kind: switcher.EvFocus, Window: switcher.Window{ID: "t1", AppID: "foot"}}
+	fb.events <- switcher.Event{Kind: switcher.EvWorkspace, Window: switcher.Window{Workspace: "2"}}
+	waitFor(t, "the list read", func() bool { return fb.listCount() >= 2 })
+	time.Sleep(20 * time.Millisecond)
+	r.tm.fire(300 * time.Millisecond)
+	r.tm.fire(snapshotDebounce)
+	time.Sleep(20 * time.Millisecond)
+	if n := captures(); n != 0 {
+		t.Fatalf("%d captures after focus and workspace changes, want 0", n)
+	}
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	waitFor(t, "the capture at open", func() bool { return captures() == 1 })
+	fb.mu.Lock()
+	asked := fb.captured[0]
+	fb.mu.Unlock()
+	if len(asked) != 4 {
+		t.Fatalf("capture asked for %v, want the 4 listed windows", asked)
+	}
+}

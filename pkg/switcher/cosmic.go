@@ -423,6 +423,9 @@ func (b *cosmicBackend) Close(ctx context.Context, id string) error {
 	return b.send(cosmicIDRequest{"close", id})
 }
 
+// CapturesLive: COSMIC pictures any window when asked (LiveCapturer).
+func (b *cosmicBackend) CapturesLive() bool { return true }
+
 // Capture pictures the listed windows the helper knows, minimised or on
 // another workspace too, through COSMIC's per-window capture: no crop, so
 // no on-screen rule. Never the switcher's or the launcher's windows.

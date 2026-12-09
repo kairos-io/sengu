@@ -270,3 +270,40 @@ func TestSnapshotsNewerWins(t *testing.T) {
 		t.Fatal("a picture with no image was kept")
 	}
 }
+
+// OpenOnly (COSMIC): focus and workspace changes take no picture; a
+// session's begin still does.
+func TestSnapshotsOpenOnly(t *testing.T) {
+	s, clk, cp, landed := newTestSnapshots(t)
+	s.OpenOnly = true
+	s.Event(Event{Kind: EvFocus, Window: Window{ID: "a"}})
+	s.Event(Event{Kind: EvWorkspace, Window: Window{Workspace: "2"}})
+	clk.advance(5 * time.Second)
+	if n := cp.count(); n != 0 {
+		t.Fatalf("%d captures after focus and workspace changes, want 0", n)
+	}
+	s.CaptureNow()
+	waitLanded(t, landed, 2)
+	if n := cp.count(); n != 1 {
+		t.Fatalf("%d captures at a session's begin, want 1", n)
+	}
+	// A change while the panel shows does not queue one for later.
+	s.PanelShown()
+	s.Event(Event{Kind: EvFocus, Window: Window{ID: "b"}})
+	s.PanelHidden()
+	clk.advance(5 * time.Second)
+	if n := cp.count(); n != 1 {
+		t.Fatalf("%d captures, want still 1", n)
+	}
+}
+
+// The COSMIC backend says it pictures any window live.
+func TestCosmicCapturesLive(t *testing.T) {
+	lc, ok := NewCosmic("/nonexistent").(LiveCapturer)
+	if !ok || !lc.CapturesLive() {
+		t.Fatal("the COSMIC backend is not a LiveCapturer")
+	}
+	if _, ok := NewI3IPC("/nonexistent").(LiveCapturer); ok {
+		t.Fatal("the i3 backend claims live captures")
+	}
+}

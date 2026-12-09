@@ -55,6 +55,13 @@ type Backend interface {
 	Capture(ctx context.Context, ids []string, maxW int) <-chan Picture
 }
 
+// LiveCapturer is a Backend that pictures any window live, minimised or on
+// another workspace too (COSMIC). The switcher takes its pictures only when
+// it opens, never after a focus or workspace change.
+type LiveCapturer interface {
+	CapturesLive() bool
+}
+
 // Detect picks the backend for the running desktop from its environment.
 func Detect(getenv func(string) string) (Backend, error) {
 	// sway and niri picture windows through wlr-screencopy; i3 has no
