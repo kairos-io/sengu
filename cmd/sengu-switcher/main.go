@@ -58,6 +58,10 @@ func main() {
 		fmt.Fprintf(os.Stderr, "sengu-switcher: %v\n", err)
 		os.Exit(1)
 	}
+	if grab := x11ScreenGrab(os.Getenv); grab != nil {
+		// i3: window pictures from the root window's pixels.
+		be = switcher.WithScreenGrab(be, grab)
+	}
 	d := newDaemon(be, nil)
 	d.earlyMap, d.keep = persistentWindow, persistentWindow
 	// The object first, then the name: `sengu switcher` calls as soon

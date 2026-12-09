@@ -413,12 +413,13 @@ func TestFocusInWithAltUpCommits(t *testing.T) {
 	cmdWhere(t, w, "hide", func(c winCmd) bool { return !c.show })
 }
 
-// The panel maps with the icon; a picture that lands later replaces it in
-// the next frame.
+// The panel maps with the icon; a picture taken before the map that lands
+// later replaces it in the next frame.
 func TestCaptureLandsAfterMap(t *testing.T) {
 	be := newFakeBackend(threeWindows()...)
 	be.pictures = make(chan switcher.Picture, 1)
 	r := newRig(t, be, false)
+	taken := r.clk.now()
 	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
 	w := r.win(t, 0)
 	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
@@ -436,7 +437,7 @@ func TestCaptureLandsAfterMap(t *testing.T) {
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 4, 3))
 	img.Set(0, 0, color.RGBA{R: 255, A: 255})
-	be.pictures <- switcher.Picture{WindowID: "t1", Img: img, At: r.clk.now()}
+	be.pictures <- switcher.Picture{WindowID: "t1", Img: img, At: taken}
 	c = cmdWhere(t, w, "a frame with the picture", func(c winCmd) bool { return c.show && c.view.pics["t1"] != nil })
 	if c.view.pics["t1"] != image.Image(img) || !c.visible {
 		t.Fatalf("frame %+v", c)
@@ -636,12 +637,13 @@ func TestClosedWindowPictureDropped(t *testing.T) {
 	be := newFakeBackend(threeWindows()...)
 	be.pictures = make(chan switcher.Picture, 1)
 	r := newRig(t, be, false)
+	taken := r.clk.now()
 	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
 	w := r.win(t, 0)
 	r.clk.add(switcher.QuickTap)
 	r.tm.fire(switcher.QuickTap)
 	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
-	be.pictures <- switcher.Picture{WindowID: "t1", Img: image.NewRGBA(image.Rect(0, 0, 4, 3)), At: r.clk.now()}
+	be.pictures <- switcher.Picture{WindowID: "t1", Img: image.NewRGBA(image.Rect(0, 0, 4, 3)), At: taken}
 	cmdWhere(t, w, "the picture", func(c winCmd) bool { return c.view.pics["t1"] != nil })
 	be.mu.Lock()
 	be.ws = []switcher.Window{be.ws[0], be.ws[1], be.ws[3]}
@@ -659,5 +661,52 @@ func TestClosedWindowPictureDropped(t *testing.T) {
 	waitFor(t, "second session", func() bool { c, _ := w.last(); return c.show })
 	if c, _ := w.last(); len(c.view.pics) != 0 {
 		t.Fatalf("pictures %v", c.view.pics)
+	}
+}
+
+// A picture finished after the panel showed may have the panel in it: it
+// is never drawn or kept.
+func TestCaptureAfterPanelDropped(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	be.pictures = make(chan switcher.Picture, 2)
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	be.pictures <- switcher.Picture{WindowID: "t1", Img: image.NewRGBA(image.Rect(0, 0, 4, 3)), At: r.clk.now()}
+	// A marker picture taken before the map, sent after the late one:
+	// once it is drawn, the late one was seen and refused.
+	be.pictures <- switcher.Picture{WindowID: "f2", Img: image.NewRGBA(image.Rect(0, 0, 4, 3)), At: r.clk.now().Add(-switcher.QuickTap)}
+	c := cmdWhere(t, w, "the marker picture", func(c winCmd) bool { return c.view.pics["f2"] != nil })
+	if c.view.pics["t1"] != nil {
+		t.Fatal("a picture finished under the panel was drawn")
+	}
+}
+
+// A focus change takes a snapshot once things settle, at most once a
+// second, and never of the switcher's own window.
+func TestFocusTakesSnapshot(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	r := newRig(t, be, false)
+	waitFor(t, "the first list", func() bool { return be.listCount() >= 1 })
+	captures := func() int {
+		be.mu.Lock()
+		defer be.mu.Unlock()
+		return len(be.captured)
+	}
+	be.events <- switcher.Event{Kind: switcher.EvFocus, Window: switcher.Window{ID: "x", AppID: appID}}
+	be.events <- switcher.Event{Kind: switcher.EvFocus, Window: switcher.Window{ID: "t1", AppID: "foot"}}
+	waitFor(t, "the list read", func() bool { return be.listCount() >= 2 })
+	for i := 0; i < 50 && r.tm.fire(300*time.Millisecond) == 0; i++ {
+		time.Sleep(2 * time.Millisecond)
+	}
+	waitFor(t, "a snapshot", func() bool { return captures() == 1 })
+	be.mu.Lock()
+	asked := be.captured[0]
+	be.mu.Unlock()
+	if len(asked) != 4 {
+		t.Fatalf("snapshot asked for %v, want the 4 listed windows", asked)
 	}
 }

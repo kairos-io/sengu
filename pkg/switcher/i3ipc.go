@@ -27,7 +27,10 @@ const (
 
 const i3Scratch = "__i3_scratch"
 
-type i3Backend struct{ socket string }
+type i3Backend struct {
+	socket string
+	grab   ScreenGrab
+}
 
 // NewI3IPC returns a backend for sway or i3 that talks to the IPC socket
 // (the value of SWAYSOCK or I3SOCK).
@@ -128,10 +131,27 @@ func (b *i3Backend) Close(ctx context.Context, id string) error {
 	return b.command(ctx, fmt.Sprintf("[con_id=%s] kill", id))
 }
 
-// Capture sends no pictures yet: the channel is closed at once.
+// Capture pictures the listed windows that are on screen now, cropped from
+// their output's pixels; without a screen grab it sends nothing. The tree
+// is read again first, so the rectangles are the current ones.
 func (b *i3Backend) Capture(ctx context.Context, ids []string, maxW int) <-chan Picture {
-	ch := make(chan Picture)
-	close(ch)
+	ch := make(chan Picture, len(ids))
+	if b.grab == nil || len(ids) == 0 {
+		close(ch)
+		return ch
+	}
+	go func() {
+		defer close(ch)
+		reply, err := b.request(ctx, i3GetTree, "")
+		if err != nil {
+			return
+		}
+		shots, places, err := shotsFromTree(reply, wanted(ids))
+		if err != nil {
+			return
+		}
+		captureShots(ctx, b.grab, shots, places, maxW, ch)
+	}()
 	return ch
 }
 
@@ -183,16 +203,19 @@ func (b *i3Backend) Events(ctx context.Context) (<-chan Event, error) {
 
 // i3Node is one node of the GET_TREE reply, for both sway and i3.
 type i3Node struct {
-	ID               int64  `json:"id"`
-	Type             string `json:"type"`
-	Name             string `json:"name"`
-	OutputName       string `json:"output"`
-	Layout           string `json:"layout"`
-	AppID            string `json:"app_id"`
-	PID              int    `json:"pid"`
-	Window           *int64 `json:"window"`
-	Focused          bool   `json:"focused"`
-	Rect             i3Rect `json:"rect"`
+	ID               int64   `json:"id"`
+	Type             string  `json:"type"`
+	Name             string  `json:"name"`
+	OutputName       string  `json:"output"`
+	Layout           string  `json:"layout"`
+	AppID            string  `json:"app_id"`
+	PID              int     `json:"pid"`
+	Window           *int64  `json:"window"`
+	Focused          bool    `json:"focused"`
+	FullscreenMode   int     `json:"fullscreen_mode"`
+	Visible          *bool   `json:"visible"`
+	Focus            []int64 `json:"focus"`
+	Rect             i3Rect  `json:"rect"`
 	WindowProperties *struct {
 		Class    string `json:"class"`
 		Instance string `json:"instance"`
@@ -276,6 +299,87 @@ func windowsFromTree(data []byte) ([]Window, error) {
 	}
 	walk(&root, "", image.Point{}, "")
 	return out, nil
+}
+
+// shotsFromTree lists the wanted windows that are on screen, with their
+// rectangles relative to their output, and the outputs' places.
+// sway says itself which views are visible; for i3 a window is on screen
+// when its workspace is the one its output shows (the first in the
+// output's, or its content container's, focus order), it is the front tab
+// of every tabbed or stacked container above it, and no other window of
+// its workspace is fullscreen. A window under a floating one still counts.
+func shotsFromTree(data []byte, want map[string]bool) ([]shot, map[string]image.Rectangle, error) {
+	var root i3Node
+	if err := json.Unmarshal(data, &root); err != nil {
+		return nil, nil, fmt.Errorf("i3ipc: bad tree: %w", err)
+	}
+	var shots []shot
+	places := map[string]image.Rectangle{}
+	front := func(parent, child *i3Node, i int) bool {
+		if len(parent.Focus) > 0 {
+			return parent.Focus[0] == child.ID
+		}
+		return i == 0
+	}
+	var walk func(n *i3Node, shown bool, output string, origin image.Point)
+	walk = func(n *i3Node, shown bool, output string, origin image.Point) {
+		switch n.Type {
+		case "output":
+			if n.Name == "__i3" {
+				return
+			}
+			output = n.Name
+			origin = image.Pt(n.Rect.X, n.Rect.Y)
+			places[output] = image.Rect(n.Rect.X, n.Rect.Y, n.Rect.X+n.Rect.Width, n.Rect.Y+n.Rect.Height)
+		case "workspace":
+			if fs := fullscreenIn(n); fs != nil && shown {
+				walk(fs, true, output, origin)
+				return
+			}
+		}
+		if n.Layout == "dockarea" {
+			return
+		}
+		if n.isWindow() {
+			id := strconv.FormatInt(n.ID, 10)
+			on := shown
+			if n.Visible != nil {
+				on = *n.Visible
+			}
+			if on && want[id] && output != "" {
+				w := n.window(output, origin, "")
+				shots = append(shots, shot{id: id, output: output, rect: w.Rect})
+			}
+			return
+		}
+		for i, c := range n.Nodes {
+			on := shown
+			if c.Type == "workspace" || n.Layout == "tabbed" || n.Layout == "stacked" {
+				on = on && front(n, c, i)
+			}
+			walk(c, on, output, origin)
+		}
+		for _, c := range n.FloatingNodes {
+			walk(c, shown, output, origin)
+		}
+	}
+	walk(&root, true, "", image.Point{})
+	return shots, places, nil
+}
+
+// fullscreenIn is the workspace's fullscreen container, if any.
+func fullscreenIn(n *i3Node) *i3Node {
+	for _, list := range [][]*i3Node{n.Nodes, n.FloatingNodes} {
+		for _, c := range list {
+			if c.FullscreenMode == 1 {
+				return c
+			}
+			if fs := fullscreenIn(c); fs != nil {
+				return fs
+			}
+		}
+	}
+	return nil
 }
 
 // eventFromMessage maps an IPC event to a switcher Event. Changes the

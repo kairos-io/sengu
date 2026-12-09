@@ -55,13 +55,20 @@ type Backend interface {
 
 // Detect picks the backend for the running desktop from its environment.
 func Detect(getenv func(string) string) (Backend, error) {
-	for _, name := range []string{"SWAYSOCK", "I3SOCK"} {
-		if s := getenv(name); s != "" {
-			return NewI3IPC(s), nil
-		}
+	// sway and niri picture windows through wlr-screencopy; i3 has no
+	// Wayland, and the daemon gives it an X11 grab (WithScreenGrab).
+	var wayland ScreenGrab
+	if getenv("WAYLAND_DISPLAY") != "" {
+		wayland = WaylandScreencopy(WaylandSocket(getenv))
+	}
+	if s := getenv("SWAYSOCK"); s != "" {
+		return WithScreenGrab(NewI3IPC(s), wayland), nil
+	}
+	if s := getenv("I3SOCK"); s != "" {
+		return NewI3IPC(s), nil
 	}
 	if s := getenv("NIRI_SOCKET"); s != "" {
-		return NewNiri(s), nil
+		return WithScreenGrab(NewNiri(s), wayland), nil
 	}
 	if strings.Contains(strings.ToUpper(getenv("XDG_CURRENT_DESKTOP")), "COSMIC") {
 		return nil, errors.New("switcher: COSMIC is not supported yet")

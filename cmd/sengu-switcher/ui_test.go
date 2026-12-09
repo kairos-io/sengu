@@ -357,30 +357,6 @@ func TestPrettyAppID(t *testing.T) {
 	}
 }
 
-func TestPictureStore(t *testing.T) {
-	s := newPictureStore()
-	old := image.NewRGBA(image.Rect(0, 0, 1, 1))
-	newer := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	t0 := time.Unix(100, 0)
-	if !s.put(switcher.Picture{WindowID: "a", Img: newer, At: t0.Add(time.Second)}) {
-		t.Fatal("first picture refused")
-	}
-	if s.put(switcher.Picture{WindowID: "a", Img: old, At: t0}) {
-		t.Fatal("an older picture replaced a newer one")
-	}
-	if s.put(switcher.Picture{WindowID: "b"}) {
-		t.Fatal("a picture with no image was kept")
-	}
-	apps := []switcher.App{{ID: "x", Windows: []switcher.Window{{ID: "a"}, {ID: "c"}}}}
-	if got := s.forApps(apps); len(got) != 1 || got["a"] != image.Image(newer) {
-		t.Fatalf("forApps = %v", got)
-	}
-	s.keep(map[string]bool{"c": true})
-	if got := s.forApps(apps); len(got) != 0 {
-		t.Fatalf("a closed window's picture is kept: %v", got)
-	}
-}
-
 // A hide leaves the kept window holding no picture: not in its last view,
 // not in the UI's image cache.
 func TestHideForgetsPictures(t *testing.T) {

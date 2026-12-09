@@ -19,7 +19,10 @@ import (
 
 const niriMaxLine = 64 << 20
 
-type niriBackend struct{ socket string }
+type niriBackend struct {
+	socket string
+	grab   ScreenGrab
+}
 
 // NewNiri returns a backend for niri that talks to its IPC socket (the value
 // of NIRI_SOCKET).
@@ -30,6 +33,8 @@ type niriWorkspace struct {
 	Idx    int     `json:"idx"`
 	Name   *string `json:"name"`
 	Output *string `json:"output"`
+	// IsActive: the workspace its output shows.
+	IsActive bool `json:"is_active"`
 }
 
 type niriWindow struct {
@@ -200,11 +205,81 @@ func (b *niriBackend) Close(ctx context.Context, id string) error {
 	return b.action(ctx, "CloseWindow", n)
 }
 
-// Capture sends no pictures yet: the channel is closed at once.
+// Capture pictures the listed windows on the active workspace of their
+// output, cropped from that output's pixels at its scale; without a screen
+// grab it sends nothing. The windows are read again first: niri reports no
+// layout changes, so the positions must be fresh. A window on a hidden
+// workspace, or with no position (niri gives none for some), gets none.
 func (b *niriBackend) Capture(ctx context.Context, ids []string, maxW int) <-chan Picture {
-	ch := make(chan Picture)
-	close(ch)
+	ch := make(chan Picture, len(ids))
+	if b.grab == nil || len(ids) == 0 {
+		close(ch)
+		return ch
+	}
+	go func() {
+		defer close(ch)
+		shots, places, err := b.shots(ctx, wanted(ids))
+		if err != nil {
+			return
+		}
+		captureShots(ctx, b.grab, shots, places, maxW, ch)
+	}()
 	return ch
+}
+
+type niriOutput struct {
+	Name    string `json:"name"`
+	Logical *struct {
+		X      int `json:"x"`
+		Y      int `json:"y"`
+		Width  int `json:"width"`
+		Height int `json:"height"`
+	} `json:"logical"`
+}
+
+func (b *niriBackend) shots(ctx context.Context, want map[string]bool) ([]shot, map[string]image.Rectangle, error) {
+	raw, err := b.request(ctx, `"Outputs"`)
+	if err != nil {
+		return nil, nil, err
+	}
+	var r struct {
+		Outputs map[string]niriOutput `json:"Outputs"`
+	}
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return nil, nil, fmt.Errorf("niri: bad outputs: %w", err)
+	}
+	places := map[string]image.Rectangle{}
+	for name, o := range r.Outputs {
+		if l := o.Logical; l != nil {
+			places[name] = image.Rect(l.X, l.Y, l.X+l.Width, l.Y+l.Height)
+		}
+	}
+	ws, err := b.workspaces(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw, err = b.request(ctx, `"Windows"`)
+	if err != nil {
+		return nil, nil, err
+	}
+	var wr struct {
+		Windows []niriWindow `json:"Windows"`
+	}
+	if err := json.Unmarshal(raw, &wr); err != nil {
+		return nil, nil, fmt.Errorf("niri: bad windows: %w", err)
+	}
+	var shots []shot
+	for _, nw := range wr.Windows {
+		w := nw.window(ws)
+		if !want[w.ID] || nw.WorkspaceID == nil || w.Rect.Empty() {
+			continue
+		}
+		if s, ok := ws[*nw.WorkspaceID]; !ok || !s.IsActive {
+			continue
+		}
+		shots = append(shots, shot{id: w.ID, output: w.Output, rect: w.Rect})
+	}
+	return shots, places, nil
 }
 
 func (b *niriBackend) Events(ctx context.Context) (<-chan Event, error) {

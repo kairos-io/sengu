@@ -33,8 +33,9 @@ const pictureW = 2 * cardW
 //     session and the picture store. Everything else posts a msg to it.
 //   - the bus handlers (busObject) post msgBus and msgHide.
 //   - the backend's event stream is read by run itself.
-//   - each session's capture is ranged over by a goroutine that posts
-//     msgPicture per picture.
+//   - captures run in Snapshots' goroutines (at a session's begin, and
+//     debounced after focus and workspace changes); each stored picture
+//     posts msgPicture.
 //   - Focus and Close calls on the backend run in goroutines of their own.
 //   - the window's event loop (gioWindow.run) posts keys, focus changes,
 //     pointer picks, acks and its end; the daemon hands it a view, a
@@ -64,7 +65,7 @@ const (
 	// click on one.
 	msgHover
 	msgClick
-	// msgPicture: a capture landed.
+	// msgPicture: a picture was stored.
 	msgPicture
 	// msgAck: the window w took the command seq.
 	msgAck
@@ -90,7 +91,6 @@ type msg struct {
 	altDown  bool
 	altKnown bool
 	sel      switcher.Selection
-	pic      switcher.Picture
 	w        window
 	seq      uint64
 	sess     uint64
@@ -156,8 +156,10 @@ type daemon struct {
 	visible bool // the panel is drawn
 	seq     uint64
 	acked   uint64 // the last command the current window took
-	pics    *pictureStore
-	events  <-chan switcher.Event
+	// snaps keeps the window pictures, in memory only, and takes them
+	// only while the panel is off screen.
+	snaps  *switcher.Snapshots
+	events <-chan switcher.Event
 
 	// grab takes the keyboard for each session on i3 (nil elsewhere, or
 	// once its connection is lost); grabbing says it was asked to,
@@ -181,16 +183,27 @@ func isExcluded(id string) bool {
 	return false
 }
 
+// snapshotDebounce: at most one picture-taking per second on focus and
+// workspace changes.
+const snapshotDebounce = time.Second
+
 func newDaemon(be switcher.Backend, h host) *daemon {
-	return &daemon{
+	d := &daemon{
 		be:    be,
 		model: switcher.NewModel(excluded),
 		host:  h,
 		msgs:  make(chan msg, 256),
 		now:   time.Now,
 		after: func(d time.Duration, f func()) { time.AfterFunc(d, f) },
-		pics:  newPictureStore(),
 	}
+	d.snaps = switcher.NewSnapshots(func(ctx context.Context, ids []string) <-chan switcher.Picture {
+		return be.Capture(ctx, ids, pictureW)
+	}, snapshotDebounce)
+	// Through the fields, so a test's clock and timers apply.
+	d.snaps.Now = func() time.Time { return d.now() }
+	d.snaps.After = func(t time.Duration, f func()) { d.after(t, f) }
+	d.snaps.OnPicture = func(string) { d.post(msg{kind: msgPicture}) }
+	return d
 }
 
 // post hands m to the loop.
@@ -257,9 +270,7 @@ func (d *daemon) relist() {
 		return
 	}
 	d.model.SetWindows(ws)
-	ids := map[string]bool{}
 	for _, w := range ws {
-		ids[w.ID] = true
 		// The desktop's focused window is the most recent one, also
 		// when no focus event for it came since the daemon started (a
 		// window focused before it). Without this stamp, the list read
@@ -270,8 +281,15 @@ func (d *daemon) relist() {
 			d.model.Focused(w.ID, d.now())
 		}
 	}
-	// Pictures die with their window.
-	d.pics.keep(ids)
+	// Pictures die with their window; captures ask for the listed
+	// windows only, never the switcher's or the launcher's.
+	var ids []string
+	for _, a := range d.model.Apps() {
+		for _, w := range a.Windows {
+			ids = append(ids, w.ID)
+		}
+	}
+	d.snaps.SetWindows(ids)
 }
 
 // event takes one desktop change, and the others already queued, then
@@ -288,8 +306,12 @@ func (d *daemon) event(e switcher.Event) {
 			if e.Window.ID != "" {
 				d.model.Focused(e.Window.ID, d.now())
 			}
+			d.snaps.Event(e)
 			changed = true
 		default:
+			// A close drops the picture; a workspace change takes
+			// new ones (debounced).
+			d.snaps.Event(e)
 			changed = true
 		}
 		select {
@@ -394,9 +416,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		d.grab, d.grabbing, d.grabHeld = nil, false, false
 		return
 	case msgPicture:
-		if !d.pics.put(m.pic) {
-			return
-		}
+		// Drawn by settle, when the panel is up.
 	case msgAck:
 		if m.w == d.win && m.seq > d.acked {
 			d.acked = m.seq
@@ -423,6 +443,7 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 			d.visible = false
 			d.stopGrab()
 		}
+		d.snaps.PanelHidden()
 		d.prewarm()
 		return
 	}
@@ -446,32 +467,12 @@ func (d *daemon) begin(kind switcher.BeginKind) {
 		d.grabbing = true
 		d.grab.start(gen)
 	}
-	d.capture()
+	// Live pictures now, before the panel maps: Snapshots drops any
+	// that finish after it shows.
+	d.snaps.CaptureNow()
 	if d.earlyMap {
 		d.show(false)
 	}
-}
-
-// capture asks the backend for pictures of every listed window, in the
-// background; each one that lands is posted to the loop.
-func (d *daemon) capture() {
-	var ids []string
-	for _, a := range d.model.Apps() {
-		for _, w := range a.Windows {
-			ids = append(ids, w.ID)
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	ch := d.be.Capture(ctx, ids, pictureW)
-	go func() {
-		defer cancel()
-		for p := range ch {
-			d.post(msg{kind: msgPicture, pic: p})
-		}
-	}()
 }
 
 // apply carries out the session's actions.
@@ -538,9 +539,12 @@ func (d *daemon) settle() {
 // view is the session as the window draws it.
 func (d *daemon) view() view {
 	apps := d.model.Apps()
-	v := view{apps: apps, sel: d.sess.Selection(), pics: d.pics.forApps(apps)}
+	v := view{apps: apps, sel: d.sess.Selection(), pics: map[string]image.Image{}}
 	for _, a := range apps {
 		for _, w := range a.Windows {
+			if img, ok := d.snaps.Get(w.ID); ok {
+				v.pics[w.ID] = img
+			}
 			if w.Focused {
 				v.output = w.Output
 			}
@@ -558,6 +562,9 @@ func (d *daemon) show(visible bool) {
 	if d.win == nil {
 		d.win = d.host.newWindow(d)
 		d.acked = 0
+	}
+	if visible {
+		d.snaps.PanelShown()
 	}
 	d.visible, d.shown = visible, true
 	d.seq++
@@ -577,6 +584,7 @@ func (d *daemon) redraw() {
 func (d *daemon) end() {
 	d.sess = nil
 	d.visible = false
+	d.snaps.PanelHidden()
 	d.stopGrab()
 	if d.win == nil || !d.shown {
 		d.shown = false
