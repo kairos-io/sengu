@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"os/exec"
@@ -30,6 +32,9 @@ type fakeBackend struct {
 	// returns a closed channel, as every backend does today.
 	pictures chan switcher.Picture
 	captured [][]string
+	// eventErrs are the errors the next Events calls return, in turn.
+	eventErrs  []error
+	subscribes int
 }
 
 func newFakeBackend(ws ...switcher.Window) *fakeBackend {
@@ -44,6 +49,14 @@ func (b *fakeBackend) Windows(ctx context.Context) ([]switcher.Window, error) {
 }
 
 func (b *fakeBackend) Events(ctx context.Context) (<-chan switcher.Event, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.subscribes++
+	if len(b.eventErrs) > 0 {
+		err := b.eventErrs[0]
+		b.eventErrs = b.eventErrs[1:]
+		return nil, err
+	}
 	return b.events, nil
 }
 
@@ -945,5 +958,45 @@ func TestLiveCaptureOnlyWhenTheSwitcherOpens(t *testing.T) {
 	fb.mu.Unlock()
 	if len(asked) != 4 {
 		t.Fatalf("capture asked for %v, want the 4 listed windows", asked)
+	}
+}
+
+// pendingTimers lists the durations of the queued timers.
+func (t *timers) pending() []time.Duration {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []time.Duration
+	for _, x := range t.ts {
+		out = append(out, x.d)
+	}
+	return out
+}
+
+func (b *fakeBackend) subscribeCount() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.subscribes
+}
+
+// Events that fail are asked for again after 1 s, 2 s, 4 s...; a backend
+// that gave up for good (the COSMIC helper) is not asked again.
+func TestSubscribeBacksOffAndStopsWhenTheBackendGaveUp(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	failed := errors.New("no helper yet")
+	be.eventErrs = []error{failed, failed, failed, fmt.Errorf("%w: helper failed 5 times", switcher.ErrGaveUp)}
+	r := newRig(t, be, false)
+	for i, want := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
+		waitFor(t, fmt.Sprintf("retry %d", i+1), func() bool { return r.tm.fire(want) > 0 })
+		waitFor(t, "the subscribe", func() bool { return be.subscribeCount() == i+2 })
+	}
+	// The fourth call says the backend gave up: no timer, no more calls.
+	time.Sleep(30 * time.Millisecond)
+	for _, d := range r.tm.pending() {
+		if d >= time.Second && d <= subscribeMax {
+			t.Fatalf("a retry timer of %v is queued after the backend gave up", d)
+		}
+	}
+	if n := be.subscribeCount(); n != 4 {
+		t.Fatalf("%d subscribes, want 4", n)
 	}
 }

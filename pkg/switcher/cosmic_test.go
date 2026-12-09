@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -401,6 +402,9 @@ func TestCosmicRestartsAreBounded(t *testing.T) {
 	}
 	if b.starts != cosmicMaxStarts {
 		t.Errorf("tried %d starts, want %d", b.starts, cosmicMaxStarts)
+	}
+	if _, err := b.Events(context.Background()); !errors.Is(err, ErrGaveUp) {
+		t.Errorf("events after giving up: %v, want ErrGaveUp", err)
 	}
 	if len(logged) == 0 {
 		t.Error("nothing logged")

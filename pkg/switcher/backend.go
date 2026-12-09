@@ -55,6 +55,11 @@ type Backend interface {
 	Capture(ctx context.Context, ids []string, maxW int) <-chan Picture
 }
 
+// ErrGaveUp is wrapped by a backend's errors once it stopped trying to
+// reach the desktop for good (the COSMIC helper failed too often): asking
+// again will not help.
+var ErrGaveUp = errors.New("switcher: the desktop backend gave up")
+
 // LiveCapturer is a Backend that pictures any window live, minimised or on
 // another workspace too (COSMIC). The switcher takes its pictures only when
 // it opens, never after a focus or workspace change.

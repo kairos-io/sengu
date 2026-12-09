@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"os"
@@ -183,6 +184,9 @@ type daemon struct {
 	// only while the panel is off screen.
 	snaps  *switcher.Snapshots
 	events <-chan switcher.Event
+	// subWait is the last wait before subscribing again (0 after a
+	// subscribe that worked).
+	subWait time.Duration
 
 	// grab takes the keyboard for each session on i3 (nil elsewhere, or
 	// once its connection is lost); grabbing says it was asked to,
@@ -287,14 +291,27 @@ func (d *daemon) prewarm() {
 	}
 }
 
-// subscribe starts the backend's event stream.
+// subscribeMax bounds the wait between two tries to subscribe to the
+// backend's events, which doubles from a second after each failure.
+const subscribeMax = 30 * time.Second
+
+// subscribe starts the backend's event stream. A failure tries again
+// later, waiting twice as long each time up to subscribeMax; a backend that
+// gave up for good (switcher.ErrGaveUp: the COSMIC helper failed too often)
+// is not asked again, so the log does not fill with the same error.
 func (d *daemon) subscribe(ctx context.Context) {
 	ch, err := d.be.Events(ctx)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "sengu-switcher: desktop events: %v\n", err)
-		d.after(time.Second, func() { d.post(msg{kind: msgSubscribe}) })
+		if errors.Is(err, switcher.ErrGaveUp) {
+			fmt.Fprintf(os.Stderr, "sengu-switcher: desktop events: %v; not trying again\n", err)
+			return
+		}
+		d.subWait = min(max(2*d.subWait, time.Second), subscribeMax)
+		fmt.Fprintf(os.Stderr, "sengu-switcher: desktop events: %v; trying again in %v\n", err, d.subWait)
+		d.after(d.subWait, func() { d.post(msg{kind: msgSubscribe}) })
 		return
 	}
+	d.subWait = 0
 	d.events = ch
 }
 

@@ -134,7 +134,7 @@ func (b *cosmicBackend) ensure() error {
 		return nil
 	}
 	if b.starts >= cosmicMaxStarts {
-		return fmt.Errorf("switcher: %s failed %d times; not started again", b.helper, b.starts)
+		return fmt.Errorf("%w: %s failed %d times; not started again", ErrGaveUp, b.helper, b.starts)
 	}
 	b.starts++
 	cmd := exec.Command(b.helper)
