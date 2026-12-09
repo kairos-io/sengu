@@ -40,6 +40,12 @@ import (
 //
 // Each capture request gets at most one picture per id (none for a window
 // that cannot be pictured) and then one "captured" line.
+//
+// The backend keeps at most one capture request with the helper: one asked
+// for meanwhile waits, and a newer one replaces it (the replaced one ends
+// with no pictures). A helper that leaves its request unanswered for
+// watchdog is taken as hung and killed, then started again like one that
+// died.
 
 // cosmicHelper is where the image installs the helper.
 var cosmicHelper = "/usr/libexec/sengu-switcher-cosmic"
@@ -51,6 +57,9 @@ const (
 	cosmicMaxStarts = 5
 	cosmicHealthy   = 30 * time.Second
 	cosmicMaxLine   = 64 << 20
+	// cosmicWatchdog is twice the helper's own timeout for one capture
+	// request (CAPTURE_TIMEOUT in its main.rs, 3 s).
+	cosmicWatchdog = 6 * time.Second
 )
 
 // cosmicNoPicture are the app IDs never pictured: the switcher's own panel
@@ -61,7 +70,9 @@ type cosmicBackend struct {
 	helper string
 	// backoff is the wait before a restart, times the starts so far.
 	backoff time.Duration
-	logf    func(format string, a ...any)
+	// watchdog: how long the helper may leave a capture unanswered.
+	watchdog time.Duration
+	logf     func(format string, a ...any)
 
 	mu        sync.Mutex
 	cmd       *exec.Cmd
@@ -76,13 +87,17 @@ type cosmicBackend struct {
 	wins      map[string]Window
 	order     []string
 	subs      map[chan Event]struct{}
-	caps      []*cosmicCapture
+	// cur is the capture request the helper is serving, next the one
+	// waiting for it to end.
+	cur, next *cosmicCapture
 }
 
 // cosmicCapture is one capture request waiting for its pictures.
 type cosmicCapture struct {
 	ch   chan Picture
 	want map[string]bool
+	ids  []string
+	maxW int
 	once sync.Once
 	done chan struct{}
 }
@@ -98,8 +113,9 @@ func (c *cosmicCapture) finish() {
 // sengu-switcher-cosmic program) when first used, and again if it dies.
 func NewCosmic(helper string) Backend {
 	return &cosmicBackend{
-		helper:  helper,
-		backoff: 200 * time.Millisecond,
+		helper:   helper,
+		backoff:  200 * time.Millisecond,
+		watchdog: cosmicWatchdog,
 		logf: func(format string, a ...any) {
 			fmt.Fprintf(os.Stderr, "sengu-switcher: "+format+"\n", a...)
 		},
@@ -231,11 +247,8 @@ func (b *cosmicBackend) line(l cosmicLine, received time.Time) {
 			close(b.ready)
 		}
 	case "picture":
-		if len(b.caps) == 0 {
-			return
-		}
-		c := b.caps[0]
-		if !c.want[l.ID] {
+		c := b.cur
+		if c == nil || !c.want[l.ID] {
 			return
 		}
 		delete(c.want, l.ID)
@@ -252,13 +265,18 @@ func (b *cosmicBackend) line(l cosmicLine, received time.Time) {
 		}
 		select {
 		case <-c.done:
-		case c.ch <- Picture{WindowID: l.ID, Img: img, At: at}:
+			// Its ctx ended: the channel is closed.
+			return
+		default:
 		}
+		// Never blocks: the buffer holds one picture per id asked for.
+		c.ch <- Picture{WindowID: l.ID, Img: img, At: at}
 	case "captured":
-		if len(b.caps) > 0 {
-			b.caps[0].finish()
-			b.caps = b.caps[1:]
+		if b.cur != nil {
+			b.cur.finish()
+			b.cur = nil
 		}
+		b.sendNext()
 	}
 }
 
@@ -300,10 +318,12 @@ func (b *cosmicBackend) died(err error, dead chan struct{}) {
 		close(ch)
 		delete(b.subs, ch)
 	}
-	for _, c := range b.caps {
-		c.finish()
+	for _, c := range []*cosmicCapture{b.cur, b.next} {
+		if c != nil {
+			c.finish()
+		}
 	}
-	b.caps = nil
+	b.cur, b.next = nil, nil
 	if b.stopped {
 		return
 	}
@@ -420,25 +440,22 @@ func (b *cosmicBackend) Capture(ctx context.Context, ids []string, maxW int) <-c
 		}
 	}
 	c.ch = make(chan Picture, len(ask))
+	c.ids, c.maxW = ask, maxW
 	if len(ask) == 0 || maxW <= 0 {
 		c.finish()
 		return c.ch
 	}
-	req := struct {
-		Req  string   `json:"req"`
-		IDs  []string `json:"ids"`
-		MaxW int      `json:"max_w"`
-	}{"capture", ask, maxW}
-	if err := b.send(req); err != nil {
-		c.finish()
-		return c.ch
+	if b.next != nil {
+		// Replaced before it was sent: it ends with no pictures.
+		b.next.finish()
 	}
-	b.caps = append(b.caps, c)
+	b.next = c
+	b.sendNext()
 	go func() {
 		select {
 		case <-ctx.Done():
-			// The request stays queued until its "captured"; its
-			// pictures are dropped.
+			// A sent request stays with the helper until its
+			// "captured"; its pictures are dropped.
 			b.mu.Lock()
 			c.finish()
 			b.mu.Unlock()
@@ -446,6 +463,40 @@ func (b *cosmicBackend) Capture(ctx context.Context, ids []string, maxW int) <-c
 		}
 	}()
 	return c.ch
+}
+
+// sendNext sends the waiting capture request when the helper has none.
+// b.mu is held.
+func (b *cosmicBackend) sendNext() {
+	if b.cur != nil || b.next == nil {
+		return
+	}
+	c := b.next
+	b.next = nil
+	select {
+	case <-c.done:
+		return // its ctx ended while it waited
+	default:
+	}
+	req := struct {
+		Req  string   `json:"req"`
+		IDs  []string `json:"ids"`
+		MaxW int      `json:"max_w"`
+	}{"capture", c.ids, c.maxW}
+	if err := b.send(req); err != nil {
+		c.finish()
+		return
+	}
+	b.cur = c
+	cmd := b.cmd
+	time.AfterFunc(b.watchdog, func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.cur == c && b.cmd == cmd && b.running {
+			b.logf("%s left a capture unanswered for %v; killing it", b.helper, b.watchdog)
+			_ = cmd.Process.Kill()
+		}
+	})
 }
 
 // Stop closes the helper's stdin, which ends it, and waits for it to be

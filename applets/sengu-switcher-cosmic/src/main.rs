@@ -14,7 +14,7 @@
 mod proto;
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     io::{self, BufRead, Write},
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -56,7 +56,7 @@ use cosmic_client_toolkit::{
     workspace::{WorkspaceHandler, WorkspaceState},
 };
 
-use proto::{Layout, NO_PICTURE, Out, Req};
+use proto::{CaptureQueue, Layout, NO_PICTURE, Out, Req};
 
 /// How long one capture request may take; windows not pictured by then get
 /// none.
@@ -95,7 +95,7 @@ struct App {
     /// The last window line sent per id, so an unchanged state is not sent
     /// again.
     sent: HashMap<String, String>,
-    queue: VecDeque<Capture>,
+    queue: CaptureQueue<Capture>,
     job: Option<Job>,
     next_serial: u64,
     ready: bool,
@@ -106,6 +106,10 @@ struct App {
 struct SessionData {
     session_data: ScreencopySessionData,
     id: String,
+    /// The job it belongs to: events of an ended job's sessions and frames
+    /// are ignored, so they cannot end or fill a later job's capture of the
+    /// same window.
+    serial: u64,
     started: AtomicBool,
 }
 
@@ -121,6 +125,7 @@ impl ScreencopySessionDataExt for SessionData {
 struct FrameData {
     frame_data: ScreencopyFrameData,
     id: String,
+    serial: u64,
 }
 
 /// The buffer one window is captured into.
@@ -283,7 +288,7 @@ impl App {
                 }
             }
             Req::Capture { ids, max_w } => {
-                self.queue.push_back(Capture { ids, max_w });
+                self.queue.push(Capture { ids, max_w });
                 self.next_capture();
             }
         }
@@ -314,9 +319,15 @@ impl App {
     /// Starts the next queued capture when none runs.
     fn next_capture(&mut self) {
         while self.job.is_none() {
-            let Some(c) = self.queue.pop_front() else {
+            let (replaced, c) = self.queue.take();
+            for _ in 0..replaced {
+                self.write(Out::Captured);
+            }
+            let Some(c) = c else {
                 return;
             };
+            self.next_serial += 1;
+            let serial = self.next_serial;
             let mut sessions = HashMap::new();
             for id in c.ids {
                 if sessions.contains_key(&id) {
@@ -336,6 +347,7 @@ impl App {
                     SessionData {
                         session_data: ScreencopySessionData::default(),
                         id: id.clone(),
+                        serial,
                         started: AtomicBool::new(false),
                     },
                 ) {
@@ -349,8 +361,6 @@ impl App {
                 self.write(Out::Captured);
                 continue;
             }
-            self.next_serial += 1;
-            let serial = self.next_serial;
             // The timer is not removed when the job ends early: it fires
             // and finds a later serial, or no job, and does nothing.
             let _ = self.handle.insert_source(
@@ -373,8 +383,9 @@ impl App {
 
     /// One window of the running capture is done, with or without a
     /// picture.
-    fn finish_one(&mut self, id: &str) {
-        let Some(job) = &mut self.job else {
+    /// Events of another job (one that ended) are ignored.
+    fn finish_one(&mut self, serial: u64, id: &str) {
+        let Some(job) = self.job.as_mut().filter(|j| j.serial == serial) else {
             return;
         };
         job.shots.remove(id);
@@ -502,7 +513,10 @@ impl ToplevelInfoHandler for App {
         if self.sent.remove(&id).is_some() {
             self.write(Out::Closed { id: id.clone() });
         }
-        self.finish_one(&id);
+        // The running job's capture of it ends.
+        if let Some(serial) = self.job.as_ref().map(|j| j.serial) {
+            self.finish_one(serial, &id);
+        }
     }
 }
 
@@ -539,25 +553,29 @@ impl ScreencopyHandler for App {
         if data.started.swap(true, Ordering::SeqCst) {
             return;
         }
-        let id = data.id.clone();
+        let (id, serial) = (data.id.clone(), data.serial);
         let (w, h) = formats.buffer_size;
         let Some((format, layout)) = pick_format(&formats.shm_formats) else {
             eprintln!("sengu-switcher-cosmic: {id}: no shm format to capture in");
-            self.finish_one(&id);
+            self.finish_one(serial, &id);
             return;
         };
         if w == 0 || h == 0 || w > 16384 || h > 16384 {
-            self.finish_one(&id);
+            self.finish_one(serial, &id);
             return;
         }
-        let Some(job) = self.job.as_mut().filter(|j| j.sessions.contains_key(&id)) else {
+        let Some(job) = self
+            .job
+            .as_mut()
+            .filter(|j| j.serial == serial && j.sessions.contains_key(&id))
+        else {
             return;
         };
         let mut pool = match RawPool::new(w as usize * h as usize * 4, &self.shm) {
             Ok(p) => p,
             Err(e) => {
                 eprintln!("sengu-switcher-cosmic: {id}: {e}");
-                self.finish_one(&id);
+                self.finish_one(serial, &id);
                 return;
             }
         };
@@ -569,6 +587,7 @@ impl ScreencopyHandler for App {
             FrameData {
                 frame_data: ScreencopyFrameData::default(),
                 id: id.clone(),
+                serial,
             },
         );
         job.shots.insert(
@@ -583,17 +602,22 @@ impl ScreencopyHandler for App {
     }
 
     fn stopped(&mut self, _: &Connection, _: &QueueHandle<Self>, session: &CaptureSession) {
-        if let Some(id) = session.data::<SessionData>().map(|d| d.id.clone()) {
-            self.finish_one(&id);
+        if let Some((serial, id)) = session
+            .data::<SessionData>()
+            .map(|d| (d.serial, d.id.clone()))
+        {
+            self.finish_one(serial, &id);
         }
     }
 
     fn ready(&mut self, _: &Connection, _: &QueueHandle<Self>, frame: &CaptureFrame, _: Frame) {
         let at = now_ns();
-        let Some(id) = frame.data::<FrameData>().map(|d| d.id.clone()) else {
+        let Some((serial, id)) = frame.data::<FrameData>().map(|d| (d.serial, d.id.clone())) else {
             return;
         };
-        let Some(job) = self.job.as_mut() else {
+        // A late frame of an ended job: its buffer is gone, and the
+        // running job's buffer for this window is not its to read.
+        let Some(job) = self.job.as_mut().filter(|j| j.serial == serial) else {
             return;
         };
         let max_w = job.max_w;
@@ -610,7 +634,7 @@ impl ScreencopyHandler for App {
             let (pix, pw, ph) = proto::scale(rgba, w, h, max_w);
             self.write(Out::picture(&id, pw, ph, &pix, at));
         }
-        self.finish_one(&id);
+        self.finish_one(serial, &id);
     }
 
     fn failed(
@@ -620,11 +644,11 @@ impl ScreencopyHandler for App {
         frame: &CaptureFrame,
         reason: WEnum<FailureReason>,
     ) {
-        let Some(id) = frame.data::<FrameData>().map(|d| d.id.clone()) else {
+        let Some((serial, id)) = frame.data::<FrameData>().map(|d| (d.serial, d.id.clone())) else {
             return;
         };
         eprintln!("sengu-switcher-cosmic: {id}: capture failed: {reason:?}");
-        self.finish_one(&id);
+        self.finish_one(serial, &id);
     }
 }
 
@@ -677,7 +701,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         toplevels,
         manager,
         sent: HashMap::new(),
-        queue: VecDeque::new(),
+        queue: CaptureQueue::default(),
         job: None,
         next_serial: 0,
         ready: false,

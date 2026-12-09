@@ -133,6 +133,39 @@ pub fn scale(src: Vec<u8>, w: u32, h: u32, max_w: u32) -> (Vec<u8>, u32, u32) {
     (out, dw as u32, dh as u32)
 }
 
+/// The capture requests waiting for the one being served: only the newest
+/// is kept. One that a newer request replaced is still answered, with no
+/// pictures, in its place in the order, so every request gets its
+/// "captured" in the order it came.
+#[derive(Debug)]
+pub struct CaptureQueue<T> {
+    waiting: Option<T>,
+    replaced: usize,
+}
+
+impl<T> Default for CaptureQueue<T> {
+    fn default() -> Self {
+        CaptureQueue {
+            waiting: None,
+            replaced: 0,
+        }
+    }
+}
+
+impl<T> CaptureQueue<T> {
+    pub fn push(&mut self, req: T) {
+        if self.waiting.replace(req).is_some() {
+            self.replaced += 1;
+        }
+    }
+
+    /// Takes the next request to serve, after the number of replaced
+    /// requests to answer first (each with an empty "captured").
+    pub fn take(&mut self) -> (usize, Option<T>) {
+        (std::mem::take(&mut self.replaced), self.waiting.take())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +242,20 @@ mod tests {
             to_rgba(&src, 2, 1, 12, Layout::Bgra { alpha: false }),
             [3, 2, 1, 255, 7, 6, 5, 255]
         );
+    }
+
+    #[test]
+    fn capture_queue_keeps_the_newest() {
+        let mut q = CaptureQueue::default();
+        assert_eq!(q.take(), (0, None));
+        q.push(1);
+        assert_eq!(q.take(), (0, Some(1)));
+        for i in 2..=5 {
+            q.push(i);
+        }
+        // 2, 3 and 4 were replaced: three empty answers, then 5.
+        assert_eq!(q.take(), (3, Some(5)));
+        assert_eq!(q.take(), (0, None));
     }
 
     #[test]

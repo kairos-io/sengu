@@ -120,6 +120,16 @@ func fakeCosmicHelper() int {
 				emit(map[string]string{"ev": "closed", "id": req.ID})
 			}
 		case "capture":
+			// A hung helper: reads on, answers nothing (the first run
+			// only when the marker file is named).
+			if hang := os.Getenv("SENGU_FAKE_COSMIC_HANG"); hang != "" {
+				if _, err := os.Stat(hang); err != nil {
+					continue
+				}
+			}
+			if d, err := time.ParseDuration(os.Getenv("SENGU_FAKE_COSMIC_DELAY")); err == nil {
+				time.Sleep(d)
+			}
 			for _, id := range req.IDs {
 				if wins[id] == nil {
 					continue
@@ -151,6 +161,8 @@ func fakeCosmic(t *testing.T, events bool) (*cosmicBackend, string) {
 	t.Setenv("SENGU_FAKE_COSMIC", "1")
 	t.Setenv("SENGU_FAKE_COSMIC_SCRIPT", script)
 	t.Setenv("SENGU_FAKE_COSMIC_LOG", logPath)
+	t.Setenv("SENGU_FAKE_COSMIC_HANG", "")
+	t.Setenv("SENGU_FAKE_COSMIC_DELAY", "")
 	if events {
 		t.Setenv("SENGU_FAKE_COSMIC_EVENTS", "1")
 	} else {
@@ -445,4 +457,117 @@ func readFile(t *testing.T, p string) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+// A picture that comes after its capture's ctx ended is dropped: its
+// channel is closed, and a send on it would panic the reader.
+func TestCosmicLatePictureAfterCancel(t *testing.T) {
+	pix := base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 255})
+	for i := 0; i < 64; i++ {
+		b := NewCosmic("/nonexistent").(*cosmicBackend)
+		c := &cosmicCapture{ch: make(chan Picture, 1), want: map[string]bool{"a": true}, done: make(chan struct{})}
+		b.cur = c
+		c.finish() // as the ctx goroutine does
+		b.line(cosmicLine{Ev: "picture", ID: "a", W: 1, H: 1, RGBA: pix}, time.Now())
+		b.line(cosmicLine{Ev: "captured"}, time.Now())
+		if b.cur != nil {
+			t.Fatal("captured left the request")
+		}
+	}
+
+	// The same through the helper: the picture comes late.
+	b, _ := fakeCosmic(t, false)
+	t.Setenv("SENGU_FAKE_COSMIC_DELAY", "200ms")
+	if _, err := b.Windows(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	ch := b.Capture(ctx, []string{"tl-1"}, 320)
+	cancel()
+	for range ch {
+	}
+	// The next capture waits for the cancelled one's "captured", then
+	// gets its pictures.
+	n := 0
+	for range b.Capture(context.Background(), []string{"tl-1", "tl-2"}, 320) {
+		n++
+	}
+	if n != 2 {
+		t.Errorf("got %d pictures after a cancelled capture", n)
+	}
+}
+
+// At most one capture is with the helper; one more waits, and a newer one
+// replaces it.
+func TestCosmicCaptureBacklogBounded(t *testing.T) {
+	b, logPath := fakeCosmic(t, false)
+	t.Setenv("SENGU_FAKE_COSMIC_DELAY", "300ms")
+	if _, err := b.Windows(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var chans []<-chan Picture
+	for i := 0; i < 10; i++ {
+		chans = append(chans, b.Capture(context.Background(), []string{"tl-1"}, 320))
+	}
+	b.mu.Lock()
+	cur, next := b.cur, b.next
+	b.mu.Unlock()
+	if cur == nil || next == nil || cur.ch != chans[0] || next.ch != chans[9] {
+		t.Fatalf("want the first sent and the last waiting: cur %v next %v", cur, next)
+	}
+	// The replaced ones end at once, with no pictures.
+	for i := 1; i < 9; i++ {
+		if _, ok := <-chans[i]; ok {
+			t.Errorf("replaced capture %d got a picture", i)
+		}
+	}
+	for _, i := range []int{0, 9} {
+		n := 0
+		for range chans[i] {
+			n++
+		}
+		if n != 1 {
+			t.Errorf("capture %d: %d pictures", i, n)
+		}
+	}
+	want := []string{`{"req":"capture","ids":["tl-1"],"max_w":320}`, `{"req":"capture","ids":["tl-1"],"max_w":320}`}
+	if got := requests(t, logPath); !reflect.DeepEqual(got, want) {
+		t.Errorf("requests:\n got %q\nwant %q", got, want)
+	}
+}
+
+// A helper that stops answering captures is killed and started again.
+func TestCosmicHungHelperRestarted(t *testing.T) {
+	b, logPath := fakeCosmic(t, false)
+	t.Setenv("SENGU_FAKE_COSMIC_HANG", filepath.Join(t.TempDir(), "answer"))
+	b.watchdog = 300 * time.Millisecond
+	if _, err := b.Windows(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	for range b.Capture(context.Background(), []string{"tl-1"}, 320) {
+		t.Error("picture from a hung helper")
+	}
+	if d := time.Since(start); d < 300*time.Millisecond || d > 5*time.Second {
+		t.Errorf("capture ended after %v", d)
+	}
+	// The started-again helper answers.
+	_ = os.WriteFile(os.Getenv("SENGU_FAKE_COSMIC_HANG"), nil, 0o600)
+	deadline := time.Now().Add(5 * time.Second)
+	for strings.Count(string(readFile(t, logPath)), "start\n") < 2 {
+		if time.Now().After(deadline) {
+			t.Fatal("helper not started again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := b.Windows(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for range b.Capture(context.Background(), []string{"tl-1"}, 320) {
+		n++
+	}
+	if n != 1 {
+		t.Errorf("got %d pictures after the restart", n)
+	}
 }
