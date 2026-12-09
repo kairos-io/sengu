@@ -173,6 +173,8 @@ check "notice: through Notify, with the server's own timeout (-1)" \
 # Wiring: every variant sources the hook before its compositor and starts
 # the notice at session start.
 check "sway: start-desktop sources the hook" grep -q '^\[ -r /usr/libexec/sengu-gpu-env \] && \. /usr/libexec/sengu-gpu-env' "$root/rootfs/sway/usr/bin/start-desktop"
+check "sway: single-threaded llvmpipe for sway in software rendering" \
+    sh -c 'grep -q "^\[ \"\${SENGU_SOFTWARE_RENDERING:-}\" = 1 \] && set -- env LP_NUM_THREADS=0 sway\$" "$1" && grep -q "^exec \"\$@\"\$" "$1"' sh "$root/rootfs/sway/usr/bin/start-desktop"
 check "i3: start-desktop sources the hook" grep -q '^\[ -r /usr/libexec/sengu-gpu-env \] && \. /usr/libexec/sengu-gpu-env' "$root/rootfs/i3/usr/bin/start-desktop"
 check "COSMIC login screen: greetd runs sengu-greeter-start" grep -qx 'command = "sengu-greeter-start"' "$root/rootfs/cosmic/etc/greetd/cosmic-greeter.toml"
 check "COSMIC login screen: sengu-greeter-start sources the hook, then cosmic-greeter-start" \

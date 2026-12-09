@@ -23,7 +23,18 @@
 # sway exits ("Could not initialize renderer") and ly shows the login again.
 [ -r /usr/libexec/sengu-gpu-env ] && . /usr/libexec/sengu-gpu-env
 
+# In software rendering sway draws with llvmpipe, which renders on worker
+# threads that are still drawing when wlroots flips the buffer: llvmpipe gives
+# the kernel no fence to wait on, so a virtual GPU copies a half-drawn frame to
+# the screen and keeps it until something else redraws (holes and seconds of
+# lag in the window switcher and the launcher). LP_NUM_THREADS=0 makes llvmpipe
+# draw in sway's own thread, so each frame is finished before the flip. Only
+# sway gets it; clients keep their threads. WLR_RENDERER=pixman would also do,
+# but then waybar does not start with the session.
+set -- sway
+[ "${SENGU_SOFTWARE_RENDERING:-}" = 1 ] && set -- env LP_NUM_THREADS=0 sway
+
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
-    exec dbus-run-session -- sway
+    exec dbus-run-session -- "$@"
 fi
-exec sway
+exec "$@"
