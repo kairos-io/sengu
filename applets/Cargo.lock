@@ -2731,6 +2731,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sengu-switcher-cosmic"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "cosmic-client-toolkit",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"

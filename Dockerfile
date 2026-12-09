@@ -6714,7 +6714,10 @@ RUN --mount=type=cache,id=cosmic-cargo-registry,target=/usr/local/cargo/registry
 # applets/Cargo.toml and applets/justfile): the Sengu mark and the focused
 # app at the left of the top bar (sengu-applet-mark, panel ID
 # io.kairos.Sengu.Mark) and the quick settings at the right
-# (sengu-applet-quick, io.kairos.Sengu.QuickSettings). Built like a stock
+# (sengu-applet-quick, io.kairos.Sengu.QuickSettings), and the window
+# switcher's COSMIC helper (sengu-switcher-cosmic, installed to
+# /usr/libexec: it lists, focuses, closes and pictures the toplevels for
+# sengu-switcher, pkg/switcher/cosmic.go). Built like a stock
 # COSMIC component, through cosmic-build's directory mode, so the libcosmic
 # patches apply to them and every installed ELF is ldd-checked. Their
 # libcosmic is the rev cosmic-applets pins (test/cosmic-build/
@@ -6742,7 +6745,9 @@ RUN --mount=type=cache,id=cosmic-cargo-registry,target=/usr/local/cargo/registry
     test -x /cosmic/usr/bin/sengu-applet-quick && \
     grep -qa window_controls_left /cosmic/usr/bin/sengu-applet-quick && \
     test -f /cosmic/usr/share/applications/io.kairos.Sengu.QuickSettings.desktop && \
-    test -f /cosmic/usr/share/icons/hicolor/scalable/apps/io.kairos.Sengu.QuickSettings-symbolic.svg
+    test -f /cosmic/usr/share/icons/hicolor/scalable/apps/io.kairos.Sengu.QuickSettings-symbolic.svg && \
+    test -x /cosmic/usr/libexec/sengu-switcher-cosmic && \
+    test ! -e /cosmic/usr/bin/sengu-switcher-cosmic
 
 FROM common-config AS cosmic-config
 COPY rootfs/cosmic/ /

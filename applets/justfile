@@ -29,5 +29,10 @@ _install_applet id dir bin:
     install -Dm0644 {{ dir }}/data/{{ id }}.desktop {{ sharedir }}/applications/{{ id }}.desktop
     find {{ dir }}/data/icons -type f | while read -r f; do install -Dm0644 "$f" "{{ iconsdir }}/${f#{{ dir }}/data/icons/}"; done
 
-# Installs every applet under rootdir.
-install: (_install_applet 'io.kairos.Sengu.Mark' 'sengu-mark' 'sengu-applet-mark') (_install_applet 'io.kairos.Sengu.QuickSettings' 'sengu-quick' 'sengu-applet-quick')
+# The window switcher's COSMIC helper (sengu-switcher-cosmic): not an applet,
+# a program sengu-switcher runs, so /usr/libexec and no desktop entry.
+_install_switcher_helper:
+    install -Dm0755 {{ targetdir }}/release/sengu-switcher-cosmic {{ rootdir }}{{ prefix }}/libexec/sengu-switcher-cosmic
+
+# Installs every applet, and the switcher's helper, under rootdir.
+install: (_install_applet 'io.kairos.Sengu.Mark' 'sengu-mark' 'sengu-applet-mark') (_install_applet 'io.kairos.Sengu.QuickSettings' 'sengu-quick' 'sengu-applet-quick') _install_switcher_helper

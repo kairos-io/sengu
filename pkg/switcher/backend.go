@@ -3,7 +3,9 @@ package switcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
+	"os"
 	"strings"
 	"time"
 )
@@ -70,8 +72,13 @@ func Detect(getenv func(string) string) (Backend, error) {
 	if s := getenv("NIRI_SOCKET"); s != "" {
 		return WithScreenGrab(NewNiri(s), wayland), nil
 	}
+	// COSMIC last: a compositor started from a COSMIC login (niri, sway)
+	// may keep XDG_CURRENT_DESKTOP, but sets its own socket.
 	if strings.Contains(strings.ToUpper(getenv("XDG_CURRENT_DESKTOP")), "COSMIC") {
-		return nil, errors.New("switcher: COSMIC is not supported yet")
+		if _, err := os.Stat(cosmicHelper); err != nil {
+			return nil, fmt.Errorf("switcher: COSMIC needs its helper: %w", err)
+		}
+		return NewCosmic(cosmicHelper), nil
 	}
-	return nil, errors.New("switcher: no supported desktop found (set SWAYSOCK or I3SOCK)")
+	return nil, errors.New("switcher: no supported desktop found (set SWAYSOCK, I3SOCK or NIRI_SOCKET, or run COSMIC)")
 }

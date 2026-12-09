@@ -14,7 +14,7 @@
 # again from cosmic-applets' Cargo.lock at the new tag and run `cargo update -w`.
 # The [patch] sections are cosmic-applets' own.
 [workspace]
-members = ["sengu-mark", "sengu-quick"]
+members = ["sengu-mark", "sengu-quick", "sengu-switcher-cosmic"]
 resolver = "3"
 
 [workspace.package]

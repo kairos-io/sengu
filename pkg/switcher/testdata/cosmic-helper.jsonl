@@ -1,0 +1,11 @@
+{"ev":"window","id":"tl-1","app_id":"foot","title":"~/_git/sengu","workspace":"1","output":"eDP-1","activated":true,"minimized":false}
+{"ev":"window","id":"tl-2","app_id":"org.mozilla.firefox","title":"Sengu - Mozilla Firefox","workspace":"2","output":"eDP-1","activated":false,"minimized":true}
+{"ev":"window","id":"tl-3","app_id":"sengu-switcher","title":"sengu-switcher","workspace":"1","output":"eDP-1","activated":false,"minimized":false}
+{"ev":"window","id":"tl-4","app_id":"sengu-system","title":"Sengu System","workspace":"1","output":"HDMI-A-1","activated":false,"minimized":false}
+{"ev":"ready"}
+{"ev":"window","id":"tl-4","app_id":"sengu-system","title":"Sengu System - Updates","workspace":"1","output":"HDMI-A-1","activated":false,"minimized":false}
+{"ev":"window","id":"tl-1","app_id":"foot","title":"~/_git/sengu","workspace":"1","output":"eDP-1","activated":false,"minimized":false}
+{"ev":"window","id":"tl-2","app_id":"org.mozilla.firefox","title":"Sengu - Mozilla Firefox","workspace":"2","output":"eDP-1","activated":true,"minimized":false}
+{"ev":"window","id":"tl-5","app_id":"foot","title":"vim main.go","workspace":"2","output":"eDP-1","activated":false,"minimized":false}
+{"ev":"window","id":"tl-5","app_id":"foot","title":"vim main.go","workspace":"1","output":"eDP-1","activated":false,"minimized":false}
+{"ev":"closed","id":"tl-1"}
