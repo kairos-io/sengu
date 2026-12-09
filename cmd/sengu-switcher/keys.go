@@ -21,6 +21,8 @@ const anyMods = key.ModAlt | key.ModShift | key.ModCtrl | key.ModSuper | key.Mod
 
 // keyOf maps a Gio key event to the switcher's key; ok is false for a
 // key the switcher does not take. Only presses count, and Alt's release.
+// A Tab or key-above-Tab press with Alt up stands for the missed Alt
+// release.
 func keyOf(e key.Event) (switcher.Key, bool) {
 	if e.Name == key.NameAlt {
 		if e.State == key.Release {
@@ -30,6 +32,15 @@ func keyOf(e key.Event) (switcher.Key, bool) {
 	}
 	if e.State != key.Press {
 		return switcher.Key{}, false
+	}
+	if !e.Modifiers.Contain(key.ModAlt) && (e.Name == key.NameTab || isAboveTab(e.Name)) {
+		// Tab or the key above Tab with Alt up: the Alt release was
+		// missed (lost between the keyboard's enter and the first
+		// frame, or sent to another window), and this press is the
+		// first sign of it. It commits, as the i3 grab does
+		// (xKeysOf), so the panel never waits on a release that
+		// already happened.
+		return switcher.Key{Code: switcher.KeyAlt, Release: true}, true
 	}
 	switch e.Name {
 	case key.NameTab:
@@ -52,12 +63,20 @@ func keyOf(e key.Event) (switcher.Key, bool) {
 	case key.NameEscape:
 		return switcher.Key{Code: switcher.KeyEsc}, true
 	}
-	for _, n := range aboveTab {
-		if e.Name == n {
-			return switcher.Key{Code: switcher.KeyAboveTab}, true
-		}
+	if isAboveTab(e.Name) {
+		return switcher.Key{Code: switcher.KeyAboveTab}, true
 	}
 	return switcher.Key{}, false
+}
+
+// isAboveTab reports whether n is a name of the key above Tab.
+func isAboveTab(n key.Name) bool {
+	for _, a := range aboveTab {
+		if n == a {
+			return true
+		}
+	}
+	return false
 }
 
 // keyFilters are the panel's keys, read with any modifier down.

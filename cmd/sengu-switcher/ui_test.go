@@ -183,6 +183,12 @@ func TestKeyOf(t *testing.T) {
 		{key.Event{Name: "Q", Modifiers: key.ModAlt, State: key.Press}, switcher.Key{Code: switcher.KeyQ}, true},
 		{key.Event{Name: key.NameEscape, State: key.Press}, switcher.Key{Code: switcher.KeyEsc}, true},
 		{key.Event{Name: "A", State: key.Press}, switcher.Key{}, false},
+		// Tab or the key above Tab with Alt up: the Alt release was
+		// missed, and the press commits. Esc and the arrows keep their
+		// meaning.
+		{key.Event{Name: key.NameTab, State: key.Press}, switcher.Key{Code: switcher.KeyAlt, Release: true}, true},
+		{key.Event{Name: key.NameTab, Modifiers: key.ModShift, State: key.Press}, switcher.Key{Code: switcher.KeyAlt, Release: true}, true},
+		{key.Event{Name: "`", State: key.Press}, switcher.Key{Code: switcher.KeyAlt, Release: true}, true},
 	} {
 		got, ok := keyOf(c.e)
 		if got != c.want || ok != c.ok {
