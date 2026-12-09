@@ -197,8 +197,6 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		app.Decorated(false))...)
 	u := NewUI(h.th, h.palette(), h.looks)
 	u.onKey = func(k switcher.Key) { d.post(msg{kind: msgKey, key: k}) }
-	u.onHover = func(s switcher.Selection) { d.post(msg{kind: msgHover, sel: s}) }
-	u.onClick = func(s switcher.Selection) { d.post(msg{kind: msgClick, sel: s}) }
 	var (
 		ops op.Ops
 		cur winCmd
@@ -207,6 +205,18 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		have, mapped, focused, started, warmed bool
 		fitted                                 image.Point
 	)
+	// The pointer names a tile by its IDs in the view drawn (cur), so a
+	// window that closed since then cannot turn a click into its
+	// neighbour's.
+	pointer := func(kind msgKind) func(switcher.Selection) {
+		return func(s switcher.Selection) {
+			if r, ok := switcher.RefOf(cur.view.apps, s); ok {
+				d.post(msg{kind: kind, ref: r})
+			}
+		}
+	}
+	u.onHover = pointer(msgHover)
+	u.onClick = pointer(msgClick)
 	take := func(c winCmd) {
 		d.post(msg{kind: msgAck, w: gw, seq: c.seq})
 		if !c.show {

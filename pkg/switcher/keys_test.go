@@ -414,3 +414,39 @@ func TestPickOfAGoneTileDoesNothing(t *testing.T) {
 		t.Fatalf("pick of nothing = %v, done %v", got, s.Done())
 	}
 }
+
+// A tile is named by its IDs as drawn: after an app closes, a click on
+// its tile does nothing, though its index now names the neighbour.
+func TestPickRefOfAClosedAppDoesNothing(t *testing.T) {
+	m := threeApps()
+	s := m.Begin(BeginNext, at(0))
+	drawn := m.Apps() // a, b, c
+	ref, ok := RefOf(drawn, Selection{App: 1})
+	if !ok || ref != (Ref{AppID: "b"}) {
+		t.Fatalf("RefOf = %+v %v", ref, ok)
+	}
+	m.SetWindows([]Window{win("a1", "a"), win("a2", "a"), win("c1", "c")})
+	if got := s.PickRef(ref); len(got) != 0 || s.Done() {
+		t.Fatalf("pick of the closed b = %v, done %v", got, s.Done())
+	}
+	// A window's card: by its window ID, wherever it moved.
+	ref, _ = RefOf(drawn, Selection{App: 0, Window: 1, InWindows: true})
+	if ref != (Ref{AppID: "a", WindowID: "a2"}) {
+		t.Fatalf("RefOf card = %+v", ref)
+	}
+	if !s.SelectRef(Ref{AppID: "c"}) || s.Selection() != (Selection{App: 1}) {
+		t.Fatalf("hover on c: %+v", s.Selection())
+	}
+	if s.SelectRef(Ref{AppID: "a", WindowID: "gone"}) {
+		t.Fatal("hover on a gone window moved the selection")
+	}
+	if got := s.PickRef(ref); !reflect.DeepEqual(got, focus("a2", "a")) {
+		t.Fatalf("pick a2 = %v", got)
+	}
+	if _, ok := RefOf(drawn, Selection{App: 5}); ok {
+		t.Fatal("RefOf out of range")
+	}
+	if _, ok := RefOf(drawn, Selection{App: 0, Window: 4, InWindows: true}); ok {
+		t.Fatal("RefOf card out of range")
+	}
+}

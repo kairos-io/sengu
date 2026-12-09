@@ -81,7 +81,8 @@ const (
 	// compositor asked to close it.
 	msgFocusOut
 	// msgHover and msgClick: the pointer over a tile or card, and a
-	// click on one.
+	// click on one, named by ref (IDs, not indexes: the list may have
+	// changed since the window drew it).
 	msgHover
 	msgClick
 	// msgPicture: a picture was stored.
@@ -114,7 +115,7 @@ type msg struct {
 	key      switcher.Key
 	altDown  bool
 	altKnown bool
-	sel      switcher.Selection
+	ref      switcher.Ref
 	w        window
 	seq      uint64
 	sess     uint64
@@ -440,11 +441,11 @@ func (d *daemon) handle(ctx context.Context, m msg) {
 		}
 	case msgHover:
 		if d.live() && d.visible {
-			d.sess.Select(m.sel)
+			d.sess.SelectRef(m.ref)
 		}
 	case msgClick:
 		if d.live() && d.visible {
-			d.apply(d.sess.Pick(m.sel))
+			d.apply(d.sess.PickRef(m.ref))
 		}
 	case msgGrab:
 		if m.sess != d.sessGen || !d.live() {

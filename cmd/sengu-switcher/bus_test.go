@@ -516,16 +516,16 @@ func TestHoverSelectsClickFocuses(t *testing.T) {
 	w := r.win(t, 0)
 	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
 	// Not drawn yet: the pointer does nothing.
-	r.d.post(msg{kind: msgHover, sel: switcher.Selection{App: 2}})
+	r.d.post(msg{kind: msgHover, ref: switcher.Ref{AppID: "org.gnome.Nautilus"}})
 	r.clk.add(switcher.QuickTap)
 	r.tm.fire(switcher.QuickTap)
 	c := cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
 	if c.view.sel != (switcher.Selection{App: 1}) {
 		t.Fatalf("a hover before the panel moved the selection: %+v", c.view.sel)
 	}
-	r.d.post(msg{kind: msgHover, sel: switcher.Selection{App: 2}})
+	r.d.post(msg{kind: msgHover, ref: switcher.Ref{AppID: "org.gnome.Nautilus"}})
 	cmdWhere(t, w, "hover", func(c winCmd) bool { return c.visible && c.view.sel == switcher.Selection{App: 2} })
-	r.d.post(msg{kind: msgClick, sel: switcher.Selection{App: 0, Window: 1, InWindows: true}})
+	r.d.post(msg{kind: msgClick, ref: switcher.Ref{AppID: "firefox", WindowID: "f2"}})
 	waitFor(t, "focus", func() bool { return len(r.be.focusedIDs()) == 1 })
 	if got := r.be.focusedIDs(); got[0] != "f2" {
 		t.Fatalf("focused %v, want f2", got)
@@ -998,5 +998,39 @@ func TestSubscribeBacksOffAndStopsWhenTheBackendGaveUp(t *testing.T) {
 	}
 	if n := be.subscribeCount(); n != 4 {
 		t.Fatalf("%d subscribes, want 4", n)
+	}
+}
+
+// A window closes between the frame the user clicked on and the click:
+// the click names the drawn tile by its IDs, so it focuses nothing rather
+// than the neighbour that took its place.
+func TestClickOnATileClosedSinceTheFrameFocusesNothing(t *testing.T) {
+	be := newFakeBackend(threeWindows()...)
+	r := newRig(t, be, false)
+	r.d.post(msg{kind: msgBus, begin: switcher.BeginNext})
+	w := r.win(t, 0)
+	cmdWhere(t, w, "the empty frame", func(c winCmd) bool { return c.show })
+	r.clk.add(switcher.QuickTap)
+	r.tm.fire(switcher.QuickTap)
+	drawn := cmdWhere(t, w, "the panel", func(c winCmd) bool { return c.show && c.visible })
+	// The user clicks foot's tile (index 1) in that frame...
+	ref, ok := switcher.RefOf(drawn.view.apps, switcher.Selection{App: 1})
+	if !ok || ref.AppID != "foot" {
+		t.Fatalf("drawn tile 1 = %+v", ref)
+	}
+	// ...but foot closed first: Nautilus is index 1 now.
+	be.mu.Lock()
+	be.ws = []switcher.Window{be.ws[0], be.ws[1], be.ws[3]}
+	be.mu.Unlock()
+	n := len(w.commands())
+	be.events <- switcher.Event{Kind: switcher.EvClose, Window: switcher.Window{ID: "t1", AppID: "foot"}}
+	waitFor(t, "the redraw without foot", func() bool { return len(w.commands()) > n })
+	r.d.post(msg{kind: msgClick, ref: ref})
+	time.Sleep(50 * time.Millisecond)
+	if got := be.focusedIDs(); len(got) != 0 {
+		t.Fatalf("focused %v, want nothing", got)
+	}
+	if c, _ := w.last(); !c.show || !c.visible {
+		t.Fatal("the click on a gone tile ended the session")
 	}
 }

@@ -420,3 +420,61 @@ func (s *Session) Pick(sel Selection) []Action {
 	}
 	return s.commit()
 }
+
+// Ref names a tile by ID, as the panel drew it: the app, and the window
+// for a card ("" for the app's tile). The pointer's hover and click carry
+// a Ref, not an index: a window that closes between a frame and a click
+// shifts the indexes, and an index would then name its neighbour.
+type Ref struct {
+	AppID    string
+	WindowID string
+}
+
+// RefOf is the tile at sel in apps (the list the panel drew); ok is false
+// when sel is not in it.
+func RefOf(apps []App, sel Selection) (Ref, bool) {
+	if sel.App < 0 || sel.App >= len(apps) {
+		return Ref{}, false
+	}
+	a := apps[sel.App]
+	if !sel.InWindows {
+		return Ref{AppID: a.ID}, true
+	}
+	if sel.Window < 0 || sel.Window >= len(a.Windows) {
+		return Ref{}, false
+	}
+	return Ref{AppID: a.ID, WindowID: a.Windows[sel.Window].ID}, true
+}
+
+// SelectRef moves the selection to the tile r names in the live model. A
+// tile that is gone is ignored (false).
+func (s *Session) SelectRef(r Ref) bool {
+	if !s.live() {
+		return false
+	}
+	apps := s.refresh()
+	for i, a := range apps {
+		if a.ID != r.AppID {
+			continue
+		}
+		if r.WindowID == "" {
+			return s.Select(Selection{App: i})
+		}
+		for j, w := range a.Windows {
+			if w.ID == r.WindowID {
+				return s.Select(Selection{App: i, Window: j, InWindows: true})
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// PickRef is a click on the tile r names: it selects it and focuses it at
+// once. A click on a tile that is gone does nothing.
+func (s *Session) PickRef(r Ref) []Action {
+	if !s.SelectRef(r) {
+		return nil
+	}
+	return s.commit()
+}

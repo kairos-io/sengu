@@ -230,7 +230,7 @@ func TestGrabUngrabsOnEveryPath(t *testing.T) {
 		{"bus Hide", func(t *testing.T, r *rig, x *fakeX, _ context.CancelFunc) { r.d.post(msg{kind: msgHide}) }},
 		{"click", func(t *testing.T, r *rig, x *fakeX, _ context.CancelFunc) {
 			r.tick(t)
-			r.d.post(msg{kind: msgClick, sel: switcher.Selection{App: 2}})
+			r.d.post(msg{kind: msgClick, ref: switcher.Ref{AppID: "org.gnome.Nautilus"}})
 		}},
 		{"window gone", func(t *testing.T, r *rig, x *fakeX, _ context.CancelFunc) {
 			w := r.tick(t)
