@@ -15,8 +15,22 @@ What:
   xdg_toplevel forget it: app ID, title, min and max size; and the window
   geometry of 0001) and commits without a buffer: the initial commit of a
   new window. The compositor's configure then draws the first frame as for
-  a new window. A configure that arrives while hidden (sent before the
-  compositor saw the unmap) is not acked and draws nothing.
+  a new window.
+- Configures that arrive while hidden, after a mapped window was unmapped:
+  `setVisible(false)` sends a wl_display.sync right after the unmap
+  commit. A configure that arrives before its done event can be one the
+  compositor sent before it saw the unmap: it is not acked and draws
+  nothing (sway: acking it ends the client, as wlroots forgot that
+  serial). A configure that arrives after the done is the compositor's
+  initial configure for the unmapped surface: it is kept, and
+  `setVisible(true)` acks it after its initial commit and draws.
+  cosmic-comp sends that configure about 20 ms after the unmap commit and
+  sends no other after the initial commit of the map, so a window that
+  dropped it never drew again (Show, Esc, Show on COSMIC v0.3.5: the
+  second Show committed and waited for a configure forever). wlroots sends
+  no configure to an unmapped surface before its initial commit, so on
+  sway nothing arrives after the done and the map waits for the configure
+  of its initial commit, as before.
 - A window hidden before it was ever mapped (the launcher makes its window
   at session start and hides it at once) is different: the compositor sent
   its first configure for the initial commit and sends no other, since no
@@ -40,7 +54,8 @@ that had the focus (sway) or were lost (COSMIC). Mapping the same surface
 again takes one round trip and one frame.
 
 Re-check on every Gio bump: the hunks touch the window struct,
-gio_onXdgSurfaceConfigure, wlContext, and add a method beside display().
+gio_onXdgSurfaceConfigure, gio_onFrameDone, (*window).destroy, wlContext,
+and add a method beside display().
 
 diff -ruN a/app/egl_wayland.go b/app/egl_wayland.go
 --- a/app/egl_wayland.go
@@ -68,7 +83,7 @@ diff -ruN a/app/egl_wayland.go b/app/egl_wayland.go
 diff -ruN a/app/os_wayland.go b/app/os_wayland.go
 --- a/app/os_wayland.go
 +++ b/app/os_wayland.go
-@@ -211,6 +211,21 @@
+@@ -211,6 +211,28 @@
  	}
  
  	configured        bool
@@ -80,24 +95,40 @@ diff -ruN a/app/os_wayland.go b/app/os_wayland.go
 +	presented bool
 +	// resetOnShow says the last setVisible(false) unmapped a mapped
 +	// surface, so the compositor forgot its configure state and the next
-+	// map waits for a new configure. Otherwise (hidden before it was
++	// map waits for a new configure (or uses the one that arrived after
++	// unmapSync, pendingSerial). Otherwise (hidden before it was
 +	// ever mapped) no new configure comes: the one received, or the one
 +	// that arrives while hidden (pendingSerial), is used.
 +	resetOnShow   bool
 +	keepConfig    bool
 +	pendingSerial C.uint32_t
 +	hasPending    bool
++	// unmapSync is the wl_display.sync sent right after the unmap commit,
++	// until its done event. A configure that arrives before the done can
++	// be one the compositor sent before it saw the unmap (stale); one that
++	// arrives after it is the compositor's initial configure for the
++	// unmapped surface.
++	unmapSync         *C.struct_wl_callback
  	lastFrameCallback *C.struct_wl_callback
  
  	animating bool
-@@ -575,6 +590,23 @@
+@@ -575,6 +597,34 @@
  //export gio_onXdgSurfaceConfigure
  func gio_onXdgSurfaceConfigure(data unsafe.Pointer, wmSurf *C.struct_xdg_surface, serial C.uint32_t) {
  	w := callbackLoad(data).(*window)
 +	if w.hidden {
-+		// Unmapped from a mapped state: a configure sent before the
-+		// compositor saw the unmap, which it has forgotten; drawing now
++		// Unmapped from a mapped state, before the done of the
++		// wl_display.sync sent with the unmap (unmapSync): a configure
++		// sent before the compositor saw the unmap, which it has
++		// forgotten; acking it is a protocol error on sway, drawing now
 +		// would map the window again, and setVisible(true) asks anew.
++		//
++		// Unmapped from a mapped state, after that done: the
++		// compositor's initial configure for the unmapped surface,
++		// which cosmic-comp sends at once and not again for the
++		// initial commit of setVisible(true). Keep it, without drawing.
++		// (wlroots sends none until that commit.)
++		//
 +		// Hidden before the first map: the compositor sends no other, so
 +		// keep it for setVisible(true).
 +		if !w.resetOnShow {
@@ -108,13 +139,38 @@ diff -ruN a/app/os_wayland.go b/app/os_wayland.go
 +			w.configured = true
 +			w.draw(true)
 +			w.configured = false
++		} else if w.unmapSync == nil {
++			w.pendingSerial, w.hasPending = serial, true
 +		}
 +		return
 +	}
  	w.serial = serial
  	C.xdg_surface_ack_configure(wmSurf, serial)
  	w.configured = true
-@@ -2136,6 +2168,59 @@
+@@ -1460,6 +1510,11 @@
+ func gio_onFrameDone(data unsafe.Pointer, callback *C.struct_wl_callback, t C.uint32_t) {
+ 	C.wl_callback_destroy(callback)
+ 	w := callbackLoad(data).(*window)
++	if w.unmapSync == callback {
++		// The wl_display.sync of setVisible(false), not a frame.
++		w.unmapSync = nil
++		return
++	}
+ 	if w.lastFrameCallback == callback {
+ 		w.lastFrameCallback = nil
+ 		w.draw(false)
+@@ -1640,6 +1695,10 @@
+ 		C.wl_callback_destroy(w.lastFrameCallback)
+ 		w.lastFrameCallback = nil
+ 	}
++	if w.unmapSync != nil {
++		C.wl_callback_destroy(w.unmapSync)
++		w.unmapSync = nil
++	}
+ 	if w.cursor.surf != nil {
+ 		C.wl_surface_destroy(w.cursor.surf)
+ 	}
+@@ -2136,6 +2195,68 @@
  	})
  }
  
@@ -141,6 +197,14 @@ diff -ruN a/app/os_wayland.go b/app/os_wayland.go
 +		}
 +		C.wl_surface_attach(w.surf, nil, 0, 0)
 +		C.wl_surface_commit(w.surf)
++		// Mark where the compositor saw the unmap: see unmapSync. The
++		// surface is the listener data, as for frame callbacks; a sync
++		// of an earlier unmap still pending is only forgotten.
++		if w.unmapSync != nil {
++			C.wl_callback_destroy(w.unmapSync)
++		}
++		w.unmapSync = C.wl_display_sync(w.disp.disp)
++		C.wl_callback_add_listener(w.unmapSync, &C.gio_callback_listener, unsafe.Pointer(w.surf))
 +		C.wl_display_flush(w.disp.disp)
 +		return
 +	}
@@ -156,9 +220,10 @@ diff -ruN a/app/os_wayland.go b/app/os_wayland.go
 +	w.setWindowConstraints()
 +	w.updateWindowGeometry()
 +	C.wl_surface_commit(w.surf)
-+	if !w.resetOnShow && (w.hasPending || w.keepConfig) {
-+		// Never mapped: no new configure comes after this commit (the
-+		// compositor already sent its first). Ack the one kept and draw.
++	if w.hasPending || (!w.resetOnShow && w.keepConfig) {
++		// Never mapped, or the compositor sent the unmapped surface's
++		// initial configure while hidden: no new configure comes after
++		// this commit. Ack the one kept and draw.
 +		if w.hasPending {
 +			w.serial = w.pendingSerial
 +			C.xdg_surface_ack_configure(w.wmSurf, w.pendingSerial)

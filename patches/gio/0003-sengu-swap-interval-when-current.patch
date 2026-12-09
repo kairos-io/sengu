@@ -1,0 +1,64 @@
+Sengu: turn off EGL's swap interval once the context is current, on Wayland.
+
+Upstream: gioui.org v0.10.3, package app. Applied after
+0002-sengu-unmap-and-map-again.patch, in the launcher's Docker stage only
+(see patches/gio/README.md). An upstream Gio bug, worth reporting: it
+affects every Gio window on Wayland, not only a hidden one.
+
+What:
+- app/egl_wayland.go: wlContext.Lock calls EnableVSync(false)
+  (eglSwapInterval(0)) once, after the first eglMakeCurrent.
+
+Why: newWaylandEGLContext calls ctx.EnableVSync(false) right after
+CreateSurface, before any eglMakeCurrent, "so eglSwapBuffers does not wait
+for callbacks that may never arrive". But eglSwapInterval sets the interval
+of the draw surface bound to the CURRENT context; with none current it
+fails (EGL_BAD_CONTEXT) and changes nothing. Mesa keeps interval 1: on each
+eglSwapBuffers it requests a wl_surface.frame callback of its own (on its
+"mesa egl surface queue"; WAYLAND_DEBUG shows `{mesa egl surface queue}
+-> wl_surface.frame(new id wl_callback#29)` before every attach), and the
+next eglSwapBuffers first waits for that callback's done. A compositor
+sends no frame callback for a surface it does not show, so the callback
+pending when 0002's setVisible(false) attaches a NULL buffer never fires:
+the first eglSwapBuffers after setVisible(true) blocks forever, the window
+never draws and its goroutine never returns to Event (seen on COSMIC
+v0.3.5: the launcher's window goroutine 12 minutes in eglSwapBuffers, from
+Window.processFrame). Gio already throttles on its own frame callbacks, so
+Mesa's are not needed.
+
+Re-check on every Gio bump: drop this patch when upstream sets the swap
+interval with the context current.
+
+diff -ruN a/app/egl_wayland.go b/app/egl_wayland.go
+--- a/app/egl_wayland.go
++++ b/app/egl_wayland.go
+@@ -26,6 +26,8 @@
+ 	win *window
+ 	*egl.Context
+ 	eglWin *C.struct_wl_egl_window
++	// vsyncOff says eglSwapInterval(0) was applied: see Lock.
++	vsyncOff bool
+ }
+ 
+ func init() {
+@@ -90,7 +92,19 @@
+ }
+ 
+ func (c *wlContext) Lock() error {
+-	return c.Context.MakeCurrent()
++	if err := c.Context.MakeCurrent(); err != nil {
++		return err
++	}
++	if !c.vsyncOff {
++		// eglSwapInterval sets the interval of the draw surface of the
++		// current context, so the EnableVSync(false) after CreateSurface,
++		// before any eglMakeCurrent, changed nothing: Mesa kept interval
++		// 1 and made eglSwapBuffers wait for a frame callback of its own.
++		// Set it once the surface is current.
++		c.EnableVSync(false)
++		c.vsyncOff = true
++	}
++	return nil
+ }
+ 
+ func (c *wlContext) Unlock() {

@@ -7160,10 +7160,12 @@ FROM system-${DESKTOP} AS system
 # Super+Esc, a daemon the session starts (`sengu-launcher --daemon`). Built on
 # welcome-build like Sengu System, with two builds. The Wayland one (sway,
 # COSMIC, niri) links a patched Gio (patches/gio, see its README): the panel
-# is a transparent window with an input region, which stock Gio cannot do. The
-# patch applies to a copy of the module cache's Gio, and the replace goes into
-# go.mod in this stage only; patch fails the build when Gio moved and the
-# patch no longer applies. The X11 build (i3) takes stock Gio and not the
+# is a transparent window with an input region that unmaps and maps again,
+# which stock Gio cannot do, and 0003 fixes an upstream EGL swap-interval bug
+# that hung the window after a hide on COSMIC. The patches apply in name order
+# to a copy of the module cache's Gio, and the replace goes into go.mod in this
+# stage only; patch fails the build when Gio moved and a patch no longer
+# applies. The X11 build (i3) takes stock Gio and not the
 # sengugio tag. The tests run on stock Gio, before the replace.
 FROM welcome-build AS launcher-build
 COPY pkg/launcher/ pkg/launcher/

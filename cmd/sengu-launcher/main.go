@@ -260,7 +260,7 @@ func (h *gioHost) open(d *daemon) window {
 			return s
 		}
 	}
-	gw := &gioWindow{w: new(app.Window), cmds: make(chan winCmd, 8)}
+	gw := &gioWindow{w: new(app.Window), host: h}
 	h.win = gw
 	h.current.Store(gw)
 	s := gw.show(u)
@@ -277,7 +277,7 @@ func (h *gioHost) prewarm(d *daemon) {
 	if h.win != nil {
 		return
 	}
-	gw := &gioWindow{w: new(app.Window), cmds: make(chan winCmd, 8)}
+	gw := &gioWindow{w: new(app.Window), host: h}
 	// Drawn once while hidden, never shown: the first Show then finds
 	// its shaders, glyphs and icons ready.
 	gw.warm = newUI(h.th, h.palette(), h.idx, h.hooks)
@@ -330,11 +330,17 @@ func (h *gioHost) animate() bool {
 // new one.
 type gioWindow struct {
 	w    *app.Window
-	cmds chan winCmd
-	// mu guards gen and dead.
-	mu   sync.Mutex
+	host *gioHost
+	// mu guards cmds, gen, dead and abandoned.
+	mu sync.Mutex
+	// cmds are the Shows and Hides the loop has not taken yet.
+	cmds []winCmd
 	gen  uint64
 	dead bool
+	// abandoned: the daemon gave the window up (wedged), as its loop did
+	// not take a Show in time. If the loop ever runs again, it closes the
+	// window without showing it.
+	abandoned bool
 	// warm is the UI prewarm draws in the first frame while hidden;
 	// only run touches it after it starts.
 	warm *UI
@@ -358,6 +364,19 @@ type shown struct {
 // screen.
 func (s *shown) close() { s.gw.post(winCmd{s: s}) }
 
+// wedged gives the window up: the daemon opens a new one, and this one
+// closes if its loop ever runs again.
+func (s *shown) wedged() {
+	gw := s.gw
+	gw.mu.Lock()
+	gw.dead, gw.abandoned = true, true
+	gw.mu.Unlock()
+	if gw.host != nil {
+		gw.host.forget(gw)
+	}
+	gw.w.Invalidate()
+}
+
 // show hands the loop a new Show with u in it; nil when the window is
 // being destroyed and a new one must be made.
 func (gw *gioWindow) show(u *UI) *shown {
@@ -380,15 +399,29 @@ func (gw *gioWindow) markDead() {
 	gw.mu.Unlock()
 }
 
-// post queues c and wakes the loop. It never blocks the daemon: the loop
-// drains the queue after every event.
+// post queues c and wakes the loop. It never blocks, even when the loop
+// is stuck: the loop takes the queue after every event.
 func (gw *gioWindow) post(c winCmd) {
-	select {
-	case gw.cmds <- c:
-	default:
-		go func() { gw.cmds <- c }()
-	}
+	gw.mu.Lock()
+	gw.cmds = append(gw.cmds, c)
+	gw.mu.Unlock()
 	gw.w.Invalidate()
+}
+
+// takeAll empties the queue and returns what it held, oldest first.
+func (gw *gioWindow) takeAll() []winCmd {
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	cs := gw.cmds
+	gw.cmds = nil
+	return cs
+}
+
+// isAbandoned says the daemon gave the window up.
+func (gw *gioWindow) isAbandoned() bool {
+	gw.mu.Lock()
+	defer gw.mu.Unlock()
+	return gw.abandoned
 }
 
 // run is the window's event loop. Only this goroutine touches the window:
@@ -413,6 +446,9 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 		focused, mapped, closing bool
 		// started: the first event came, so the driver exists.
 		started bool
+		// unacked is the Show to acknowledge (d.shown) once its frame
+		// is on screen.
+		unacked *shown
 		// fitted is the panel size fitWindow last gave the window.
 		fitted image.Point
 		seen   uint64
@@ -451,6 +487,18 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 			return
 		}
 		u, cur = c.ui, c.s
+		if started {
+			// A window kept between Shows: acknowledged once the
+			// frame of this Show is presented, so a map that never
+			// draws (no configure, a swap that never returns) is
+			// seen by the daemon's watchdog.
+			unacked = cur
+		} else {
+			// A new window: its first frame (connection, GPU
+			// context, fonts) may take longer than the watchdog
+			// allows on a slow GPU; its loop running is enough.
+			d.shown(cur)
+		}
 		focused = false
 		seen = h.themeGen.Load()
 		if !mapped {
@@ -461,14 +509,17 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 	}
 	for {
 		e := w.Event()
-	drain:
-		for {
-			select {
-			case c := <-gw.cmds:
-				take(c)
-			default:
-				break drain
-			}
+		cmds := gw.takeAll()
+		if !closing && gw.isAbandoned() {
+			// The daemon gave this window up and shows a new one: close
+			// it without showing what it queued, nor reporting the Show
+			// on screen (the daemon moved on).
+			cur, unacked = nil, nil
+			closing = true
+			w.Perform(system.ActionClose)
+		}
+		for _, c := range cmds {
+			take(c)
 		}
 		if !started {
 			started = true
@@ -489,8 +540,8 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 				d.closed(cur)
 			}
 			// Shows queued before it died: the daemon makes a new window.
-			for len(gw.cmds) > 0 {
-				if c := <-gw.cmds; c.ui != nil {
+			for _, c := range gw.takeAll() {
+				if c.ui != nil {
 					d.closed(c.s)
 				}
 			}
@@ -540,6 +591,10 @@ func (gw *gioWindow) run(h *gioHost, d *daemon) {
 				gw.warm = nil
 			}
 			e.Frame(gtx.Ops)
+			if unacked != nil && unacked == cur {
+				d.shown(cur)
+				unacked = nil
+			}
 			if cur != nil && u.Closed() {
 				hide()
 			}

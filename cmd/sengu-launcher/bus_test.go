@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/app"
 	"github.com/godbus/dbus/v5"
 )
 
@@ -24,7 +25,8 @@ func init() {
 	}
 }
 
-// fakeHost opens windows that are only a flag.
+// fakeHost opens windows that are only a flag, and acknowledge their
+// Show at once.
 type fakeHost struct {
 	mu     sync.Mutex
 	opened int
@@ -34,11 +36,15 @@ type fakeWindow struct{ d *daemon }
 
 func (w *fakeWindow) close() { go w.d.closed(w) }
 
+func (w *fakeWindow) wedged() {}
+
 func (h *fakeHost) open(d *daemon) window {
 	h.mu.Lock()
 	h.opened++
 	h.mu.Unlock()
-	return &fakeWindow{d: d}
+	w := &fakeWindow{d: d}
+	go d.shown(w)
+	return w
 }
 
 // privateBus starts a dbus-daemon of its own and returns its address.
@@ -233,5 +239,149 @@ func TestToggleAfterFocusLossClose(t *testing.T) {
 	waitFor(t, "Toggle after Esc opens", d.visible)
 	if got := opened(); got != 5 {
 		t.Fatalf("opened %d windows, want 5", got)
+	}
+}
+
+// wedgeHost opens windows whose first one never acknowledges its Show,
+// as a window goroutine stuck in eglSwapBuffers or waiting for a
+// configure; later ones acknowledge at once.
+type wedgeHost struct {
+	mu   sync.Mutex
+	wins []*wedgeWindow
+	// all: every window is stuck, the new one too.
+	all bool
+}
+
+type wedgeWindow struct {
+	d *daemon
+	// abandoned is set by wedged; closes counts close calls.
+	mu        sync.Mutex
+	abandoned bool
+	closes    int
+}
+
+func (w *wedgeWindow) close() {
+	w.mu.Lock()
+	w.closes++
+	w.mu.Unlock()
+	go w.d.closed(w)
+}
+
+func (w *wedgeWindow) wedged() {
+	w.mu.Lock()
+	w.abandoned = true
+	w.mu.Unlock()
+}
+
+func (w *wedgeWindow) state() (abandoned bool, closes int) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.abandoned, w.closes
+}
+
+func (h *wedgeHost) open(d *daemon) window {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	w := &wedgeWindow{d: d}
+	h.wins = append(h.wins, w)
+	if len(h.wins) > 1 && !h.all {
+		go d.shown(w)
+	}
+	return w
+}
+
+func (h *wedgeHost) opened() []*wedgeWindow {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]*wedgeWindow(nil), h.wins...)
+}
+
+// A Show the window does not acknowledge within windowWedgeTimeout (its
+// goroutine is stuck) gives up that window and opens a new one, which
+// gets the Show; a Hide then reaches the new window, not the stuck one.
+func TestShowAfterWedgedWindowRestartsIt(t *testing.T) {
+	h := &wedgeHost{}
+	d := newDaemon(h)
+	go d.run()
+	start := time.Now()
+	d.post(msg{kind: msgShow})
+	deadline := time.Now().Add(windowWedgeTimeout + 500*time.Millisecond)
+	for len(h.opened()) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("no new window %v after a Show the window did not acknowledge", time.Since(start))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if el := time.Since(start); el < windowWedgeTimeout {
+		t.Errorf("gave up the window after %v, before windowWedgeTimeout", el)
+	}
+	wins := h.opened()
+	if ab, _ := wins[0].state(); !ab {
+		t.Error("the stuck window was not told it is given up")
+	}
+	d.mu.Lock()
+	cur := d.win
+	d.mu.Unlock()
+	if cur != wins[1] {
+		t.Fatalf("the daemon's window is %v, want the new one", cur)
+	}
+
+	// The new window acknowledged: no third window.
+	time.Sleep(windowWedgeTimeout + 200*time.Millisecond)
+	if n := len(h.opened()); n != 2 {
+		t.Fatalf("opened %d windows, want 2", n)
+	}
+	d.post(msg{kind: msgHide})
+	waitFor(t, "Hide", func() bool { return !d.visible() })
+	if _, c := wins[1].state(); c != 1 {
+		t.Errorf("the new window was closed %d times, want 1", c)
+	}
+	if _, c := wins[0].state(); c != 0 {
+		t.Errorf("the stuck window was closed %d times, want 0", c)
+	}
+}
+
+// When the new window does not acknowledge either, the daemon gives up
+// instead of opening a window every second: hidden, and the next Show
+// tries again.
+func TestWedgedTwiceGivesUp(t *testing.T) {
+	h := &wedgeHost{all: true}
+	d := newDaemon(h)
+	go d.run()
+	d.post(msg{kind: msgShow})
+	waitFor(t, "a second window", func() bool { return len(h.opened()) == 2 })
+	waitFor(t, "the daemon to give up", func() bool { return !d.visible() })
+	time.Sleep(windowWedgeTimeout + 200*time.Millisecond)
+	wins := h.opened()
+	if len(wins) != 2 {
+		t.Fatalf("opened %d windows, want 2", len(wins))
+	}
+	for i, w := range wins {
+		if ab, _ := w.state(); !ab {
+			t.Errorf("window %d not given up", i)
+		}
+	}
+	d.post(msg{kind: msgShow})
+	waitFor(t, "the next Show to open", func() bool { return len(h.opened()) == 3 })
+}
+
+// post queues a command without blocking, however many the loop has not
+// taken: a stuck window must not hold the daemon.
+func TestPostNeverBlocks(t *testing.T) {
+	gw := &gioWindow{w: new(app.Window)}
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 1000; i++ {
+			gw.post(winCmd{})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("post blocked with a loop that takes nothing")
+	}
+	if n := len(gw.takeAll()); n != 1000 {
+		t.Fatalf("queued %d commands, want 1000", n)
 	}
 }

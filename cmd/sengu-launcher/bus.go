@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -28,6 +30,11 @@ type window interface {
 	// close asks the window to close; it reports closed itself when it is
 	// gone. It never blocks and may be called from any goroutine.
 	close()
+	// wedged tells the window the daemon gave it up: it did not
+	// acknowledge its Show (d.shown) within windowWedgeTimeout. The
+	// window must not be reused; if its goroutine ever wakes up, it
+	// closes without showing. It never blocks.
+	wedged()
 }
 
 // host opens windows: Gio's in the program, a fake in the tests.
@@ -37,6 +44,14 @@ type host interface {
 	open(d *daemon) window
 }
 
+// windowWedgeTimeout is how long a window has to acknowledge a Show
+// (d.shown) before the daemon gives it up and opens a new one: the
+// window's goroutine is stuck (in eglSwapBuffers, or waiting for a
+// configure the compositor never sends) and would never show again.
+// Mapping the kept window takes one round trip and one frame, well under
+// it.
+const windowWedgeTimeout = time.Second
+
 type msgKind int
 
 const (
@@ -44,6 +59,10 @@ const (
 	msgHide
 	msgToggle
 	msgClosed
+	// msgShown: the window acknowledged its Show.
+	msgShown
+	// msgWedgeCheck: windowWedgeTimeout passed since the Show of w.
+	msgWedgeCheck
 )
 
 type msg struct {
@@ -72,6 +91,11 @@ type daemon struct {
 	// focusClosed is when the last focus-loss close happened; set and
 	// read only by run.
 	focusClosed time.Time
+	// unacked is the window whose Show is not acknowledged yet, and
+	// retried says it already replaces a window given up for the same
+	// Show; set and read only by run.
+	unacked window
+	retried bool
 
 	mu  sync.Mutex
 	win window // nil while hidden; set only by run
@@ -88,6 +112,19 @@ func (d *daemon) closed(w window) { d.post(msg{kind: msgClosed, w: w}) }
 
 // lostFocus reports that w closed because it lost the keyboard focus.
 func (d *daemon) lostFocus(w window) { d.post(msg{kind: msgClosed, w: w, focusLost: true}) }
+
+// shown reports that w acknowledged its Show: its goroutine took it and,
+// where the window is kept between Shows, drew it.
+func (d *daemon) shown(w window) { d.post(msg{kind: msgShown, w: w}) }
+
+// open asks the host for a window for a Show, and checks after
+// windowWedgeTimeout that the window acknowledged it.
+func (d *daemon) open(retry bool) window {
+	w := d.host.open(d)
+	d.unacked, d.retried = w, retry
+	time.AfterFunc(windowWedgeTimeout, func() { d.post(msg{kind: msgWedgeCheck, w: w}) })
+	return w
+}
 
 // visible says whether a window is open.
 func (d *daemon) visible() bool {
@@ -112,12 +149,12 @@ func (d *daemon) run() {
 				// window by taking its focus.
 				d.focusClosed = time.Time{}
 			} else {
-				win = d.host.open(d)
+				win = d.open(false)
 			}
 		case msgShow:
 			d.focusClosed = time.Time{}
 			if win == nil {
-				win = d.host.open(d)
+				win = d.open(false)
 			}
 		case msgHide:
 			if win != nil {
@@ -131,6 +168,30 @@ func (d *daemon) run() {
 					d.focusClosed = d.now()
 				}
 			}
+		case msgShown:
+			if d.unacked == m.w {
+				d.unacked = nil
+			}
+		case msgWedgeCheck:
+			if d.unacked != m.w {
+				break
+			}
+			d.unacked = nil
+			if win != m.w {
+				// Closed or hidden since: nothing waits for it.
+				break
+			}
+			// The window's goroutine is stuck: give it up and show a new
+			// window. Once per Show, so a desktop where no window ever
+			// acknowledges does not get a new one every second.
+			win.wedged()
+			if d.retried {
+				fmt.Fprintf(os.Stderr, "sengu-launcher: the new window did not show within %v either\n", windowWedgeTimeout)
+				win = nil
+				break
+			}
+			fmt.Fprintf(os.Stderr, "sengu-launcher: the window did not show within %v; opening a new one\n", windowWedgeTimeout)
+			win = d.open(true)
 		}
 		d.mu.Lock()
 		d.win = win

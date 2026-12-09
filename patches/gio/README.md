@@ -31,7 +31,20 @@ the launcher builds there through `cmd/sengu-launcher/surface_stock.go`.
   the window that had the focus. The launcher also makes that window when
   the daemon starts and hides it before its first map; the patch then acks
   that first configure only on the first Show, and draws one frame while
-  hidden, so the first Show is as fast as the later ones.
+  hidden, so the first Show is as fast as the later ones. A configure that
+  arrives while hidden after the done of a wl_display.sync sent with the
+  unmap is the compositor's initial configure for the unmapped surface:
+  cosmic-comp sends it at once and no other after the map's initial
+  commit, so the next Show acks it and draws. One that arrives before the
+  done may predate the unmap (sway) and is dropped.
+
+- `0003-sengu-swap-interval-when-current.patch`: turns off EGL's swap
+  interval once the context is current. Upstream Gio calls
+  `eglSwapInterval(0)` before any `eglMakeCurrent`, where it changes
+  nothing, so Mesa keeps interval 1 and each `eglSwapBuffers` waits for a
+  frame callback of Mesa's own. The one pending when the window unmaps
+  never fires, and the first swap after the next map blocked forever on
+  COSMIC. An upstream Gio bug, worth reporting.
 
 Re-check on every Gio bump; Renovate PRs for gioui.org must rebuild the
 launcher stage.
