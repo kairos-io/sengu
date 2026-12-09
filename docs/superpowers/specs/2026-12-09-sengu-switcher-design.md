@@ -41,7 +41,8 @@ Noctalia's and COSMIC's).
    keys and order (AGENTS.md: every variant has the same feature set).
 2. It feels instant: a quick Alt+Tab (released before ~120 ms) switches to
    the previous app without drawing anything; a held Alt+Tab has the panel
-   on screen within 100 ms of the key on a typical laptop. No Tab press is
+   on screen within 100 ms of its first frame being due (the quick-tap
+   threshold, 120 ms after the key) on a typical laptop. No Tab press is
    lost, and releasing Alt is never missed (no switcher left stuck open).
 3. Windows on every workspace are listed; focusing one switches to its
    workspace (and output) and brings it back if minimised.
@@ -209,7 +210,7 @@ What each desktop gives today:
 the best picture it already has (last snapshot, else the icon); a capture
 started when the switcher opens replaces a card's picture when it lands.
 So `Capture` is asynchronous and the model takes picture updates while the
-panel is open; the 100 ms goal holds on any screen size.
+panel is open; the panel's time goal holds on any screen size.
 
 Snapshots on sway, niri and i3 are taken when the switcher opens (before
 the panel maps, so it is not in the picture) and, debounced to at most once
@@ -218,7 +219,9 @@ at capture to the card's size at the output's scale (about 416 px wide at
 2×), kept in memory only, dropped when the window closes. An occluded or
 partly off-screen window on these desktops gets its picture only from
 moments when it was on top; the builder may skip a capture of a window
-whose rectangle another floating window covers.
+whose rectangle another floating window covers. COSMIC, which pictures any
+window live, captures only when the switcher opens: a capture on each
+focus change would render every window offscreen each time.
 
 ### Look
 
@@ -283,6 +286,15 @@ COSMIC, as the launcher picks them.
      and draws the panel only after ~120 ms. On i3 the window is mapped
      off-screen or unmapped and the switcher grabs the keyboard
      (`XGrabKeyboard`) instead.
+  3. The window never gets the keyboard. sway gives no focus to a window
+     that a fullscreen window hides, so after Alt+Tab over a fullscreen
+     window the release goes to that window. A focus watchdog in the
+     daemon (`focusWatchdog`, 500 ms after the window maps) commits the
+     selection when no focus-in came, as if Alt were already up: the user
+     asked to switch, and focusing a window leaves the fullscreen one on
+     sway and i3. It is not armed while the i3 grab reads the keys. In
+     the window, a Tab or key-above-Tab press with Alt up also stands for
+     the missed release and commits, as the i3 grab does.
 - **Keyboard focus while shown** is the switcher's: Tab, arrows, W, Q, Esc
   reach it as keys. The compositor's own Alt+Tab binding still fires on
   each Tab on sway, i3 and niri (bindings beat clients): `Next` while shown
@@ -333,8 +345,10 @@ autostart, the bindings and the helper, and `check-switcher.sh` proves it.
   (desktop-images.yml): the stage, the session lines, the bindings and
   window rules per variant, the COSMIC action edits, the agent removal.
 - Manual, in a booted VM per desktop (recorded in this note when done): a
-  quick tap switches without a flash; a held Alt+Tab shows within 100 ms;
-  Alt released mid-animation never leaves it stuck; windows on another
+  quick tap switches without a flash; a held Alt+Tab shows within 100 ms
+  of the 120 ms quick-tap threshold; Alt released mid-animation never
+  leaves it stuck; Alt+Tab from a fullscreen window switches to the
+  previous app and leaves no panel behind; windows on another
   workspace switch workspace; previews appear for on-screen windows and
   after a visit for the others.
 
