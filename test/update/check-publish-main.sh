@@ -109,6 +109,79 @@ publish "$d" main-6-20261210-3f01840
 check "a failed delete: exit 0" test "$(rc "$d")" = 0
 check "a failed delete: a ::warning::" grep -q '^::warning::' "$d/out"
 
+# ---- an index: its child manifests are GHCR versions of their own ----
+c1=sha256:$(printf 'c%.0s' {1..64})
+c2=sha256:$(printf 'd%.0s' {1..64})
+c3=sha256:$(printf 'e%.0s' {1..64})
+# index_fake NAME -> a fake whose old sway-main is an index of $c1 (amd64) and
+# $c2 (the attestation), each an untagged package version. The new image is a
+# plain manifest unless the caller writes its raw-<hex>.
+index_fake() {
+    local d
+    d=$(fake "$1" main-5-20261209-1111111)
+    printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"%s","platform":{"architecture":"amd64","os":"linux"}},{"digest":"%s","platform":{"architecture":"unknown","os":"unknown"}}]}\n' \
+        "$c1" "$c2" >"$d/raw-${old#sha256:}"
+    printf '[{"id":11,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":12,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":13,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":22,"name":"%s","metadata":{"container":{"tags":["sway-main"]}}}]\n' \
+        "$old" "$c1" "$c2" "$new" >"$d/versions.json"
+    echo "$d"
+}
+d=$(index_fake index)
+publish "$d" main-6-20261210-3f01840
+check "an index: exit 0" test "$(rc "$d")" = 0
+check "an index: it deletes the index" grep -qx "delete /orgs/kairos-io/packages/container/sengu/versions/11" "$d/log"
+check "an index: it deletes its amd64 manifest" grep -qx "delete /orgs/kairos-io/packages/container/sengu/versions/12" "$d/log"
+check "an index: it deletes its attestation manifest" grep -qx "delete /orgs/kairos-io/packages/container/sengu/versions/13" "$d/log"
+check "an index: three deletes" test "$(grep -c '^delete' "$d/log")" = 3
+push_at="$(grep -n "^push" "$d/log" | cut -d: -f1 || true)"
+first_del="$(grep -n "^delete" "$d/log" | head -n 1 | cut -d: -f1 || true)"
+check "an index: the push comes before every delete" test "${push_at:-9}" -lt "${first_del:-0}"
+check "an index: the index goes before its manifests" \
+    test "$(grep '^delete' "$d/log" | head -n 1)" = "delete /orgs/kairos-io/packages/container/sengu/versions/11"
+
+d=$(index_fake childtagged)
+printf '[{"id":11,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":12,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":13,"name":"%s","metadata":{"container":{"tags":["keep-me"]}}},{"id":22,"name":"%s","metadata":{"container":{"tags":["sway-main"]}}}]\n' \
+    "$old" "$c1" "$c2" "$new" >"$d/versions.json"
+publish "$d" main-6-20261210-3f01840
+check "an index with a tagged manifest: exit 0" test "$(rc "$d")" = 0
+check "an index with a tagged manifest: it deletes the untagged one" grep -qx "delete /orgs/kairos-io/packages/container/sengu/versions/12" "$d/log"
+check "an index with a tagged manifest: it keeps the tagged one" bash -c "! grep -qx 'delete /orgs/kairos-io/packages/container/sengu/versions/13' '$d/log'"
+
+d=$(index_fake shared)
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"digest":"%s"},{"digest":"%s"}]}\n' \
+    "$c1" "$c3" >"$d/raw-${new#sha256:}"
+publish "$d" main-6-20261210-3f01840
+check "a manifest the new index also lists: it is kept" bash -c "! grep -qx 'delete /orgs/kairos-io/packages/container/sengu/versions/12' '$d/log'"
+check "a manifest the new index also lists: the other one goes" grep -qx "delete /orgs/kairos-io/packages/container/sengu/versions/13" "$d/log"
+
+d=$(index_fake indextagged)
+printf '[{"id":11,"name":"%s","metadata":{"container":{"tags":["v0.4.0-sway"]}}},{"id":12,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":13,"name":"%s","metadata":{"container":{"tags":[]}}},{"id":22,"name":"%s","metadata":{"container":{"tags":["sway-main"]}}}]\n' \
+    "$old" "$c1" "$c2" "$new" >"$d/versions.json"
+publish "$d" main-6-20261210-3f01840
+check "an index that keeps a tag: nothing deleted" bash -c "! grep -q '^delete' '$d/log'"
+
+d=$(index_fake indexdelfail)
+: >"$d/delete-fails"
+publish "$d" main-6-20261210-3f01840
+check "an index whose delete fails: exit 0 with a warning" \
+    bash -c "test \"\$(cat '$d/rc')\" = 0 && grep -q '^::warning::' '$d/out'"
+check "an index whose delete fails: one delete tried, its manifests kept" \
+    test "$(grep -c '^::warning::' "$d/out")" = 1
+
+d=$(index_fake rawfails)
+: >"$d/raw-fails"
+publish "$d" main-6-20261210-3f01840
+check "an unreadable manifest: exit 0" test "$(rc "$d")" = 0
+check "an unreadable manifest: a ::warning::" grep -q '^::warning::' "$d/out"
+check "an unreadable manifest: only the index is deleted" \
+    test "$(grep '^delete' "$d/log" | tr '\n' ' ')" = "delete /orgs/kairos-io/packages/container/sengu/versions/11 "
+
+d=$(fake plain main-5-20261209-1111111)
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"digest":"%s"},"layers":[{"digest":"%s"}]}\n' \
+    "$c1" "$c2" >"$d/raw-${old#sha256:}"
+publish "$d" main-6-20261210-3f01840
+check "a plain image: it deletes it alone" \
+    test "$(grep '^delete' "$d/log" | tr '\n' ' ')" = "delete /orgs/kairos-io/packages/container/sengu/versions/11 "
+
 d=$(fake noversion main-5-20261209-1111111)
 echo '[]' >"$d/versions.json"
 publish "$d" main-6-20261210-3f01840

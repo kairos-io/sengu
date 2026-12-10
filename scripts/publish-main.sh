@@ -14,8 +14,14 @@
 #   3. Tags LOCAL_IMAGE as IMAGE_REPO:<FLAVOR>-main and pushes it with
 #      scripts/push-image.sh.
 #   4. Deletes the GHCR package version of the replaced digest when it
-#      differs from the new one and no tag is left on it. A delete that fails
-#      or is refused is a ::warning::, never a failure: the tag has moved.
+#      differs from the new one and no tag is left on it. An image pushed
+#      through the containerd store is an OCI index: GHCR lists each of its
+#      manifests (the platform image, the attestation) as a package version of
+#      its own and does not delete them with the index. So when the replaced
+#      digest is an index (read before the push), each of its manifests that
+#      has no tag and is not also in the new image is deleted after it. A
+#      delete that fails or is refused is a ::warning::, never a failure: the
+#      tag has moved.
 #
 # STAMP is a main build's stamp, main-<run>-<YYYYMMDD>-<sha7>, as
 # pkg/isorelease's mainStamp parses it (test/update/check-publish-main.sh
@@ -26,6 +32,8 @@
 #   current         "<digest> <version label>" of the current tag; none: no tag
 #   inspect-fails   when present, reading the tag fails with a registry error
 #   new-digest      the digest the push returns; the push writes it to current
+#   raw-<hex>       the raw manifest of sha256:<hex>; none: a plain image manifest
+#   raw-fails       when present, reading a raw manifest fails
 #   versions.json   the package's versions, as the API lists them
 #   delete-fails    when present, the delete fails
 #   log             every tag, push and delete, one per line
@@ -58,6 +66,19 @@ if [ "${DRY_RUN:-}" = 1 ]; then
 	docker() {
 		case "$1 ${2:-}" in
 			"buildx imagetools")
+				if [ "${4:-}" = --raw ]; then
+					if [ -e "$fake/raw-fails" ]; then
+						echo "ERROR: failed to do request: Head \"https://ghcr.io/v2/\": EOF" >&2
+						return 1
+					fi
+					local f="$fake/raw-${5##*@sha256:}"
+					if [ -e "$f" ]; then
+						cat "$f"
+					else
+						echo '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}'
+					fi
+					return 0
+				fi
 				if [ -e "$fake/inspect-fails" ]; then
 					echo "ERROR: failed to do request: Head \"https://ghcr.io/v2/\": EOF" >&2
 					return 1
@@ -107,6 +128,21 @@ summary() { # summary LINE: to stdout and the step summary
 	if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$1" >>"$GITHUB_STEP_SUMMARY"; fi
 }
 
+digest_re='^sha256:[0-9a-f]{64}$'
+
+# children DIGEST -> the digests of the manifests DIGEST lists, one per line,
+# when it is an index (or a Docker manifest list); nothing for an image
+# manifest. Fails when the manifest cannot be read.
+children() {
+	local raw
+	raw="$(docker buildx imagetools inspect --raw "$repo@$1")" || return 1
+	jq -r 'if ((.mediaType // "") | test("image\\.index|manifest\\.list")) or ((.manifests // null) | type == "array")
+		then (.manifests // [])[] | .digest // empty else empty end' <<<"$raw" |
+		while read -r c; do
+			if [[ "$c" =~ $digest_re ]]; then echo "$c"; fi
+		done
+}
+
 # 1. The current tag. "not found" is no tag; any other error stops here, so a
 # registry hiccup can never move the tag backwards.
 current_digest="" current_version=""
@@ -128,7 +164,7 @@ for attempt in 1 2 3; do
 	fi
 	sleep "${RETRY_DELAY:-10}"
 done
-if [[ -n "$current_digest" && ! "$current_digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+if [[ -n "$current_digest" && ! "$current_digest" =~ $digest_re ]]; then
 	echo "publish-main: $ref has a digest that is not one: '$current_digest'" >&2
 	exit 1
 fi
@@ -144,6 +180,13 @@ elif [[ "$current_version" =~ $stamp_re ]]; then
 	echo "$ref is $current_version ($current_digest)"
 else
 	echo "$ref is '$current_version', not a main build; replacing it"
+fi
+
+# The replaced image's manifests, read while the tag still names it.
+old_children=""
+if [ -n "$current_digest" ] && ! old_children="$(children "$current_digest")"; then
+	echo "::warning::$ref: could not read the manifest of $current_digest; its child manifests will not be deleted"
+	old_children=""
 fi
 
 # 3. Push.
@@ -176,3 +219,33 @@ if ! gh api -X DELETE "$versions/$id"; then
 	exit 0
 fi
 summary "deleted the replaced $current_digest"
+
+# 5. The replaced index's own manifests, which GHCR keeps as untagged
+# versions. One that the new image also lists stays: it is still in use.
+[ -n "$old_children" ] || exit 0
+if ! new_children="$(children "$new_digest")"; then
+	echo "::warning::$ref: could not read the manifest of $new_digest; the manifests of $current_digest are not deleted"
+	exit 0
+fi
+for child in $old_children; do
+	if grep -qxF -- "$child" <<<"$new_children"; then
+		echo "$child is also in $new_digest; not deleting it"
+		continue
+	fi
+	cv="$(jq -c --arg d "$child" 'map(select(.name == $d)) | first // empty' <<<"$list")"
+	if [ -z "$cv" ]; then
+		echo "::warning::$ref: $child of the replaced $current_digest is not in $versions; nothing deleted"
+		continue
+	fi
+	ctags="$(jq -r '.metadata.container.tags // [] | join(" ")' <<<"$cv")"
+	if [ -n "$ctags" ]; then
+		echo "$child still has the tags $ctags; not deleting it"
+		continue
+	fi
+	cid="$(jq -r .id <<<"$cv")"
+	if ! gh api -X DELETE "$versions/$cid"; then
+		echo "::warning::$ref: could not delete $child of the replaced $current_digest ($versions/$cid)"
+		continue
+	fi
+	summary "deleted $child of the replaced $current_digest"
+done

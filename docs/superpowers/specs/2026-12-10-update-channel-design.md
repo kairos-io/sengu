@@ -146,6 +146,12 @@ push to main (not on a pull request, a manual run or a fork).
   only if:
   - it differs from the new digest, and
   - no other tag points at it.
+  - When the old digest is an OCI index (an image pushed through the
+    containerd store: the platform image and an attestation), GHCR lists
+    each of its manifests as an untagged package version of its own and
+    does not delete them with the index. So after the index, delete each
+    of its manifests that has no tag and that the new index does not also
+    list.
   - A failed delete is a warning, not a failure.
 - **A skipped flavor** (no prebuilt image) publishes nothing and leaves
   the old `-main` image in place.
