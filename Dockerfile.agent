@@ -162,12 +162,15 @@ COPY rootfs/agent/ /
 COPY --from=agent-runtime-build /agent-runtime/ /
 COPY --from=cua-build /cua/ /
 COPY --from=agent-gobuild /out/sengu-agent /usr/bin/sengu-agent
-# Identities for the opt-in appliance overlay only. sengu-agent-gateway is a
-# locked, no-login system account that serves the public HTTPS MCP gateway;
-# sengu-agent-control is a bare group used to gate the local control socket.
-# The human `agent` account is intentionally NOT created here — it is created
-# by the OEM/install paths (Task 5) on the live/installed system.
-RUN groupadd -r sengu-agent-control && \
+# One RUN for every step below: the image must stay under Docker's layer
+# limit (the classic store fails `docker load` with "max depth exceeded"). Each
+# block runs in its own subshell, so its checks still fail the build.
+    # Identities for the opt-in appliance overlay only. sengu-agent-gateway is a
+    # locked, no-login system account that serves the public HTTPS MCP gateway;
+    # sengu-agent-control is a bare group used to gate the local control socket.
+    # The human `agent` account is intentionally NOT created here — it is created
+    # by the OEM/install paths (Task 5) on the live/installed system.
+RUN ( groupadd -r sengu-agent-control && \
     groupadd -r sengu-agent-gateway && \
     useradd -r -M -N -g sengu-agent-gateway -s /usr/sbin/nologin \
       -c "Sengu agent gateway" sengu-agent-gateway && \
@@ -177,18 +180,16 @@ RUN groupadd -r sengu-agent-control && \
     ldd /usr/bin/cua-driver | tee /tmp/cua-ldd.txt && \
     ! grep -q 'not found' /tmp/cua-ldd.txt && \
     rm /tmp/cua-ldd.txt && \
-    ! getent passwd agent
-# The appliance upgrades along its own image line, not the i3 one it is built on.
-RUN sed -i 's/^FLAVOR=.*/FLAVOR=agent/' /etc/sengu/release && \
-    grep -qx 'FLAVOR=agent' /etc/sengu/release
-# The label follows the file: inherited from the i3 base it would say `i3`.
-LABEL io.kairos.sengu.flavor="agent"
-# No update service: sengu-update upgrade keeps its direct sudo path on the
-# appliance, so the root daemon, its D-Bus policy and activation, its polkit
-# action and rule, and the automatic update timer and unit from the i3 image
-# go. The update icon that talks to it is shadowed by
-# rootfs/agent/etc/i3/config.d/30-update-tray.conf.
-RUN rm -f /usr/share/dbus-1/system.d/io.kairos.SenguUpdate1.conf \
+    ! getent passwd agent ) && \
+    # The appliance upgrades along its own image line, not the i3 one it is built on.
+    ( sed -i 's/^FLAVOR=.*/FLAVOR=agent/' /etc/sengu/release && \
+    grep -qx 'FLAVOR=agent' /etc/sengu/release ) && \
+    # No update service: sengu-update upgrade keeps its direct sudo path on the
+    # appliance, so the root daemon, its D-Bus policy and activation, its polkit
+    # action and rule, and the automatic update timer and unit from the i3 image
+    # go. The update icon that talks to it is shadowed by
+    # rootfs/agent/etc/i3/config.d/30-update-tray.conf.
+    ( rm -f /usr/share/dbus-1/system.d/io.kairos.SenguUpdate1.conf \
       /usr/share/dbus-1/system-services/io.kairos.SenguUpdate1.service \
       /usr/lib/systemd/system/sengu-updated.service \
       /usr/share/polkit-1/actions/io.kairos.sengu-update.policy \
@@ -197,23 +198,23 @@ RUN rm -f /usr/share/dbus-1/system.d/io.kairos.SenguUpdate1.conf \
       /usr/lib/systemd/system/sengu-autoupdate.timer \
       /etc/systemd/system/timers.target.wants/sengu-autoupdate.timer && \
     ! test -e /usr/lib/systemd/system/sengu-autoupdate.timer && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-update'
-# No firewall. The appliance is reached on its MCP gateway, whose port the
-# provisioning config may change (endpoint.listen, 7443 by default), and it
-# has no update service to change the firewall with. A fixed rule for 7443
-# would cut off a gateway moved to another port, so the unit, its link, the
-# loader and the ruleset of the i3 image go: inbound stays as on Hadron.
-RUN rm -f /etc/systemd/system/sysinit.target.wants/sengu-firewall.service \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-update' ) && \
+    # No firewall. The appliance is reached on its MCP gateway, whose port the
+    # provisioning config may change (endpoint.listen, 7443 by default), and it
+    # has no update service to change the firewall with. A fixed rule for 7443
+    # would cut off a gateway moved to another port, so the unit, its link, the
+    # loader and the ruleset of the i3 image go: inbound stays as on Hadron.
+    ( rm -f /etc/systemd/system/sysinit.target.wants/sengu-firewall.service \
       /usr/lib/systemd/system/sengu-firewall.service \
       /usr/libexec/sengu-firewall /usr/share/sengu/firewall.nft \
       /usr/share/sengu/firewall-default.nft && \
     ! find /etc/systemd /usr/lib/systemd /usr/libexec /usr/share/sengu \
-      -name 'sengu-firewall*' -o -name 'firewall*.nft' | grep -q .
-# No keyring: the appliance logs in automatically, so no password ever
-# unlocks it, and no person answers its prompt. Without the Secret Service,
-# apps use their own plain store, as before. The SSH agent built on it
-# (gcr-ssh-agent) and its SSH_AUTH_SOCK hooks go too, with the prompter.
-RUN rm -f /etc/systemd/user/sockets.target.wants/gnome-keyring-daemon.socket \
+      -name 'sengu-firewall*' -o -name 'firewall*.nft' | grep -q . ) && \
+    # No keyring: the appliance logs in automatically, so no password ever
+    # unlocks it, and no person answers its prompt. Without the Secret Service,
+    # apps use their own plain store, as before. The SSH agent built on it
+    # (gcr-ssh-agent) and its SSH_AUTH_SOCK hooks go too, with the prompter.
+    ( rm -f /etc/systemd/user/sockets.target.wants/gnome-keyring-daemon.socket \
       /usr/lib/systemd/user/gnome-keyring-daemon.socket \
       /usr/lib/systemd/user/gnome-keyring-daemon.service \
       /etc/systemd/user/sockets.target.wants/gcr-ssh-agent.socket \
@@ -230,162 +231,162 @@ RUN rm -f /etc/systemd/user/sockets.target.wants/gnome-keyring-daemon.socket \
       /usr/lib/security/pam_gnome_keyring.so && \
     ! ls /usr/share/dbus-1/services | grep -q -e secrets -e keyring && \
     ! ls /usr/lib/systemd/user /etc/systemd/user/sockets.target.wants | grep -q gcr-ssh-agent && \
-    ! grep -rqs SSH_AUTH_SOCK /etc/profile.d /usr/lib/environment.d
-# No fingerprint sign-in: an appliance driven by an agent has no person to
-# touch a reader, and its sudo must stay the password the operator set. The
-# fingerprint lines of the i3 image's PAM services (sudo, polkit-1 and
-# i3lock, each a "-auth" line that would wake up if the fingerprint extension
-# were installed) go, and no PAM file names pam_fprintd or the extension's
-# pam_unix alias afterwards.
-RUN for f in /etc/pam.d/* /usr/lib/pam.d/*; do \
+    ! grep -rqs SSH_AUTH_SOCK /etc/profile.d /usr/lib/environment.d ) && \
+    # No fingerprint sign-in: an appliance driven by an agent has no person to
+    # touch a reader, and its sudo must stay the password the operator set. The
+    # fingerprint lines of the i3 image's PAM services (sudo, polkit-1 and
+    # i3lock, each a "-auth" line that would wake up if the fingerprint extension
+    # were installed) go, and no PAM file names pam_fprintd or the extension's
+    # pam_unix alias afterwards.
+    ( for f in /etc/pam.d/* /usr/lib/pam.d/*; do \
       [ -f "$f" ] && sed -i -e '/pam_fprintd\.so/d' -e '/pam_sengu_unix\.so/d' "$f"; \
     done; \
     ! grep -rqs -e pam_fprintd -e pam_sengu_unix /etc/pam.d /usr/lib/pam.d && \
-    grep -q '^auth' /etc/pam.d/sudo
-# No Sengu Welcome: the appliance is driven by an agent, not a person
-# setting it up at first login. Remove the app, its app list, the old picker's
-# name and the i3 lines that start and float it; sengu-menu hides its
-# "Install apps" and "Welcome" entries when sengu-welcome is missing.
-RUN rm -f /usr/bin/sengu-welcome /usr/bin/sengu-first-run-apps \
+    grep -q '^auth' /etc/pam.d/sudo ) && \
+    # No Sengu Welcome: the appliance is driven by an agent, not a person
+    # setting it up at first login. Remove the app, its app list, the old picker's
+    # name and the i3 lines that start and float it; sengu-menu hides its
+    # "Install apps" and "Welcome" entries when sengu-welcome is missing.
+    ( rm -f /usr/bin/sengu-welcome /usr/bin/sengu-first-run-apps \
       /usr/share/sengu/first-run-apps.list && \
     sed -i -e '/sengu-welcome/d' -e '/sengu-first-run-apps/d' /etc/i3/config && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q -e 'sengu-welcome' -e 'sengu-first-run-apps'
-# No Sengu System: the appliance has no update service (the agent keeps
-# `sengu upgrade` through sudo) and no admin person. sengu-menu and the
-# tray fall back to the terminal when the app is missing.
-# No Sengu Launcher: the appliance has one i3 session and no Super+Esc
-# panel; sengu-menu falls back to its own list when `sengu launcher toggle`
-# has no daemon.
-# The ranges take the comments above the exec and for_window lines with
-# them, so no comment is left about a line that is gone.
-RUN rm -f /usr/bin/sengu-launcher /etc/xdg/autostart/sengu-launcher.desktop && \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q -e 'sengu-welcome' -e 'sengu-first-run-apps' ) && \
+    # No Sengu System: the appliance has no update service (the agent keeps
+    # `sengu upgrade` through sudo) and no admin person. sengu-menu and the
+    # tray fall back to the terminal when the app is missing.
+    # No Sengu Launcher: the appliance has one i3 session and no Super+Esc
+    # panel; sengu-menu falls back to its own list when `sengu launcher toggle`
+    # has no daemon.
+    # The ranges take the comments above the exec and for_window lines with
+    # them, so no comment is left about a line that is gone.
+    ( rm -f /usr/bin/sengu-launcher /etc/xdg/autostart/sengu-launcher.desktop && \
     sed -i -e '/^# Sengu Launcher, the Super+Esc panel/,/sengu-launcher/d' \
         -e '/^# The launcher is a borderless panel/,/sengu-launcher/d' \
         -e '/sengu-launcher/d' /etc/i3/config && \
     ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-launcher' && \
-    ! grep -qi 'launcher' /etc/i3/config
-# No window switcher either, as no launcher: the appliance takes none of
-# Sengu's panels. The binary, COSMIC's helper (an i3 image has none; removed
-# in case), the autostart file and the i3 lines that start it, bind Alt+Tab
-# and float it go, with the comments above them. `sengu switcher` stays in
-# the sengu binary and fails with nothing to start.
-RUN rm -f /usr/bin/sengu-switcher /usr/libexec/sengu-switcher-cosmic /etc/xdg/autostart/sengu-switcher.desktop && \
+    ! grep -qi 'launcher' /etc/i3/config ) && \
+    # No window switcher either, as no launcher: the appliance takes none of
+    # Sengu's panels. The binary, COSMIC's helper (an i3 image has none; removed
+    # in case), the autostart file and the i3 lines that start it, bind Alt+Tab
+    # and float it go, with the comments above them. `sengu switcher` stays in
+    # the sengu binary and fails with nothing to start.
+    ( rm -f /usr/bin/sengu-switcher /usr/libexec/sengu-switcher-cosmic /etc/xdg/autostart/sengu-switcher.desktop && \
     sed -i -e '/^# The window switcher on Alt+Tab/,/sengu-switcher/d' \
         -e '/^# The switcher is a borderless panel/,/sengu-switcher/d' \
         -e '/^# Alt+Tab: the window switcher/,/sengu switcher app-windows/d' \
         -e '/sengu-switcher/d' -e '/sengu switcher/d' /etc/i3/config && \
     ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q -e 'sengu-switcher' -e 'sengu switcher' && \
-    ! grep -qi 'switcher' /etc/i3/config
-RUN rm -f /usr/bin/sengu-system /usr/share/applications/sengu-system.desktop \
+    ! grep -qi 'switcher' /etc/i3/config ) && \
+    ( rm -f /usr/bin/sengu-system /usr/share/applications/sengu-system.desktop \
       /usr/share/icons/hicolor/scalable/apps/sengu-system.svg && \
     sed -i -e '/sengu-system/d' /etc/i3/config && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 | grep -q 'sengu-system'
-# No Keyboard shortcuts page on the appliance, and its start-desktop does not
-# create the user's include file, which i3 would fail on. The include goes, with
-# the comment above it.
-RUN sed -i '/^# The keyboard shortcuts the user adds/,/sengu-shortcuts/d' /etc/i3/config && \
-    ! grep -q 'sengu-shortcuts' /etc/i3/config
-# No automatic app updates: the Apps page went with Sengu System, and an
-# appliance's apps change only when its operator changes them. The user
-# timer, its service and the link that enables it for every user go.
-RUN rm -f /usr/lib/systemd/user/sengu-app-updates.timer \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 | grep -q 'sengu-system' ) && \
+    # No Keyboard shortcuts page on the appliance, and its start-desktop does not
+    # create the user's include file, which i3 would fail on. The include goes, with
+    # the comment above it.
+    ( sed -i '/^# The keyboard shortcuts the user adds/,/sengu-shortcuts/d' /etc/i3/config && \
+    ! grep -q 'sengu-shortcuts' /etc/i3/config ) && \
+    # No automatic app updates: the Apps page went with Sengu System, and an
+    # appliance's apps change only when its operator changes them. The user
+    # timer, its service and the link that enables it for every user go.
+    ( rm -f /usr/lib/systemd/user/sengu-app-updates.timer \
       /usr/lib/systemd/user/sengu-app-updates.service \
       /usr/lib/systemd/user/timers.target.wants/sengu-app-updates.timer && \
-    ! find /usr/lib/systemd/user /etc/systemd/user -name 'sengu-app-updates*' 2>/dev/null | grep -q .
-# No remote desktop: the appliance is driven through its MCP gateway, never
-# shown to a VNC viewer (`sengu remote-desktop` also refuses on the agent
-# flavor). The user unit that would run wayvnc goes.
-RUN rm -f /usr/lib/systemd/user/sengu-remote-desktop.service && \
-    ! find /usr/lib/systemd/user /etc/systemd/user -name 'sengu-remote-desktop*' 2>/dev/null | grep -q .
-# No glibc programs: an agent that starts a downloaded glibc binary or an
-# AppImage must not get an Ubuntu container pulled from the network and set up
-# behind its back. The stand-in loader, the AppImage binfmt rule and its
-# handler, the container's image setting and the help page go; such a program
-# fails as it does on Hadron. The rule file is gone before the first boot, so
-# systemd-binfmt registers nothing.
-RUN rm -f /usr/lib/ld-linux-x86-64.so.2 /usr/lib/binfmt.d/sengu-appimage.conf \
+    ! find /usr/lib/systemd/user /etc/systemd/user -name 'sengu-app-updates*' 2>/dev/null | grep -q . ) && \
+    # No remote desktop: the appliance is driven through its MCP gateway, never
+    # shown to a VNC viewer (`sengu remote-desktop` also refuses on the agent
+    # flavor). The user unit that would run wayvnc goes.
+    ( rm -f /usr/lib/systemd/user/sengu-remote-desktop.service && \
+    ! find /usr/lib/systemd/user /etc/systemd/user -name 'sengu-remote-desktop*' 2>/dev/null | grep -q . ) && \
+    # No glibc programs: an agent that starts a downloaded glibc binary or an
+    # AppImage must not get an Ubuntu container pulled from the network and set up
+    # behind its back. The stand-in loader, the AppImage binfmt rule and its
+    # handler, the container's image setting and the help page go; such a program
+    # fails as it does on Hadron. The rule file is gone before the first boot, so
+    # systemd-binfmt registers nothing.
+    ( rm -f /usr/lib/ld-linux-x86-64.so.2 /usr/lib/binfmt.d/sengu-appimage.conf \
       /usr/libexec/sengu-appimage /usr/share/sengu/glibc.conf \
       /usr/share/doc/sengu/glibc-programs.md && \
     ! test -e /usr/lib/ld-linux-x86-64.so.2 && ! test -e /lib64/ld-linux-x86-64.so.2 && \
     ! test -e /usr/lib/binfmt.d/sengu-appimage.conf && \
     ! test -e /usr/libexec/sengu-appimage && \
     ! test -e /usr/share/sengu/glibc.conf && \
-    ! test -e /usr/share/doc/sengu/glibc-programs.md
-# No clipboard history. An AI agent drives the appliance: a history would keep
-# every token, password or key that the agent or a person copies, and give it
-# back to anything that can run a command or read the screen, the agent
-# itself included in a later, unrelated task. The i3 image's
-# config.d/40-clipboard.conf (the recorder and Super+Ctrl+V) is shadowed by
-# rootfs/agent's empty file; sengu-menu and sengu-help hide the entry when
-# sengu-clipboard is gone.
-RUN rm -f /usr/bin/sengu-clipboard /usr/bin/clipnotify && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-clipboard'
-# No screen reader switch: nobody listens to an appliance, it is i3 (where
-# the screen reader does not work), and it takes no system extensions, so
-# Orca cannot be installed. sengu-menu shows the entry only on COSMIC and
-# niri with the script there.
-RUN rm -f /usr/bin/sengu-screen-reader && ! test -e /usr/bin/sengu-screen-reader && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-screen-reader'
-# No software-rendering notice: the appliance is a VM, where drawing in
-# software is normal, and no person reads it. The probe and the session's
-# fallback (/usr/libexec/sengu-gpu-env, through ly's login shell) stay, so
-# GL apps still get llvmpipe when Mesa has no driver for the GPU.
-RUN rm -f /usr/bin/sengu-gpu-notice && \
+    ! test -e /usr/share/doc/sengu/glibc-programs.md ) && \
+    # No clipboard history. An AI agent drives the appliance: a history would keep
+    # every token, password or key that the agent or a person copies, and give it
+    # back to anything that can run a command or read the screen, the agent
+    # itself included in a later, unrelated task. The i3 image's
+    # config.d/40-clipboard.conf (the recorder and Super+Ctrl+V) is shadowed by
+    # rootfs/agent's empty file; sengu-menu and sengu-help hide the entry when
+    # sengu-clipboard is gone.
+    ( rm -f /usr/bin/sengu-clipboard /usr/bin/clipnotify && \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-clipboard' ) && \
+    # No screen reader switch: nobody listens to an appliance, it is i3 (where
+    # the screen reader does not work), and it takes no system extensions, so
+    # Orca cannot be installed. sengu-menu shows the entry only on COSMIC and
+    # niri with the script there.
+    ( rm -f /usr/bin/sengu-screen-reader && ! test -e /usr/bin/sengu-screen-reader && \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-screen-reader' ) && \
+    # No software-rendering notice: the appliance is a VM, where drawing in
+    # software is normal, and no person reads it. The probe and the session's
+    # fallback (/usr/libexec/sengu-gpu-env, through ly's login shell) stay, so
+    # GL apps still get llvmpipe when Mesa has no driver for the GPU.
+    ( rm -f /usr/bin/sengu-gpu-notice && \
     sed -i '/sengu-gpu-notice/d' /etc/i3/config && \
     ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart | grep -q 'sengu-gpu-notice' && \
-    test -x /usr/bin/sengu-gpu-probe
-# No system extensions. An appliance must not take root code from a menu: the
-# sengu-ext command goes (sengu-menu and sengu-help hide it then), and so
-# do its catalog list and the setting that merges unsigned extensions. Their
-# polkit action went with the policy file above, and `sengu ext`
-# refuses on the agent flavor.
-RUN rm -f /usr/bin/sengu-ext /etc/sengu/extensions.conf /etc/kairos/90_sengu_extensions.yaml /system/oem/93_sengu_extensions.yaml && \
-    ! test -e /usr/bin/sengu-ext
-# No input methods. Their software is the fcitx5 system extension, which the
-# appliance cannot install (no sengu-ext, above), so the i3 session line
-# that starts it and the variables that point apps at it go too. i3's
-# start-desktop sources the variables only when the file exists.
-RUN rm -f /etc/i3/config.d/50-input-method.conf /etc/profile.d/sengu-input-method.sh && \
-    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart /etc/profile.d | grep -q 'input-method'
-# No recovery key manager either: it talks to the update service, which the
-# agent does not have, and sengu-menu hides its entry without the command.
-RUN rm -f /usr/bin/sengu-recovery && ! test -e /usr/bin/sengu-recovery
-# No graphical installer: the appliance installs unattended
-# (sengu-install-ui --progress-only), which never starts it, and without
-# cage the installer keeps to the text screen whatever the boot asks.
-RUN rm -f /usr/bin/cage /usr/bin/sengu-install-gui /usr/bin/sengu-install-gui-x11 && \
+    test -x /usr/bin/sengu-gpu-probe ) && \
+    # No system extensions. An appliance must not take root code from a menu: the
+    # sengu-ext command goes (sengu-menu and sengu-help hide it then), and so
+    # do its catalog list and the setting that merges unsigned extensions. Their
+    # polkit action went with the policy file above, and `sengu ext`
+    # refuses on the agent flavor.
+    ( rm -f /usr/bin/sengu-ext /etc/sengu/extensions.conf /etc/kairos/90_sengu_extensions.yaml /system/oem/93_sengu_extensions.yaml && \
+    ! test -e /usr/bin/sengu-ext ) && \
+    # No input methods. Their software is the fcitx5 system extension, which the
+    # appliance cannot install (no sengu-ext, above), so the i3 session line
+    # that starts it and the variables that point apps at it go too. i3's
+    # start-desktop sources the variables only when the file exists.
+    ( rm -f /etc/i3/config.d/50-input-method.conf /etc/profile.d/sengu-input-method.sh && \
+    ! grep -rhsv '^[[:space:]]*#' /etc/i3 /etc/xdg/autostart /etc/profile.d | grep -q 'input-method' ) && \
+    # No recovery key manager either: it talks to the update service, which the
+    # agent does not have, and sengu-menu hides its entry without the command.
+    ( rm -f /usr/bin/sengu-recovery && ! test -e /usr/bin/sengu-recovery ) && \
+    # No graphical installer: the appliance installs unattended
+    # (sengu-install-ui --progress-only), which never starts it, and without
+    # cage the installer keeps to the text screen whatever the boot asks.
+    ( rm -f /usr/bin/cage /usr/bin/sengu-install-gui /usr/bin/sengu-install-gui-x11 && \
     ! test -e /usr/bin/cage && ! test -e /usr/bin/sengu-install-gui && \
-    ! test -e /usr/bin/sengu-install-gui-x11
-# ...and no live "Install Sengu" launcher either: it starts that installer
-# window, and the appliance has no live desktop to start it on. The desktop
-# file (hidden in the image anyway), the user-side script and the root helper
-# go with it, and sengu-menu shows no entry without the script.
-RUN rm -f /usr/bin/sengu-live-install /usr/libexec/sengu-live-install-run \
+    ! test -e /usr/bin/sengu-install-gui-x11 ) && \
+    # ...and no live "Install Sengu" launcher either: it starts that installer
+    # window, and the appliance has no live desktop to start it on. The desktop
+    # file (hidden in the image anyway), the user-side script and the root helper
+    # go with it, and sengu-menu shows no entry without the script.
+    ( rm -f /usr/bin/sengu-live-install /usr/libexec/sengu-live-install-run \
       /usr/share/applications/sengu-install.desktop && \
     ! test -e /usr/bin/sengu-live-install && \
     ! test -e /usr/libexec/sengu-live-install-run && \
-    ! test -e /usr/share/applications/sengu-install.desktop
-# Nor "Save files from another Linux" (sengu migrate --from-disk on the live
-# desktop): it needs restic, which goes next, and a live desktop.
-RUN rm -f /usr/bin/sengu-live-migrate && ! test -e /usr/bin/sengu-live-migrate
-# No backups: the appliance keeps no user files worth a backup, and a backup of
-# what an agent did would keep the secrets it handled. Without restic,
-# `sengu backup` and `sengu restore` say they are not available, and
-# sengu-menu hides its entry.
-RUN rm -f /usr/bin/restic /usr/lib/systemd/system/sengu-backup.service \
+    ! test -e /usr/share/applications/sengu-install.desktop ) && \
+    # Nor "Save files from another Linux" (sengu migrate --from-disk on the live
+    # desktop): it needs restic, which goes next, and a live desktop.
+    ( rm -f /usr/bin/sengu-live-migrate && ! test -e /usr/bin/sengu-live-migrate ) && \
+    # No backups: the appliance keeps no user files worth a backup, and a backup of
+    # what an agent did would keep the secrets it handled. Without restic,
+    # `sengu backup` and `sengu restore` say they are not available, and
+    # sengu-menu hides its entry.
+    ( rm -f /usr/bin/restic /usr/lib/systemd/system/sengu-backup.service \
       /usr/lib/systemd/system/sengu-backup.timer \
       /usr/lib/systemd/system/sengu-restore-finish.service \
       /etc/systemd/system/timers.target.wants/sengu-backup.timer \
       /etc/systemd/system/multi-user.target.wants/sengu-restore-finish.service && \
-    ! test -e /usr/bin/restic
-# No removable-disk service. The appliance has no desktop session to mount a
-# disk for, and a service that mounts any disk for any logged-in user is more
-# surface than an agent needs. udisks2's daemon, client, D-Bus policy and
-# activation file, polkit actions, unit, udev rules and config (with
-# Sengu's NTFS mount options) go. Nor are there network shares: their
-# polkit actions and rule went with the update service's files above (the
-# last check holds that), and their logout unit goes here.
-RUN rm -rf /usr/bin/udisksctl /usr/sbin/umount.udisks2 /usr/lib/udisks2 \
+    ! test -e /usr/bin/restic ) && \
+    # No removable-disk service. The appliance has no desktop session to mount a
+    # disk for, and a service that mounts any disk for any logged-in user is more
+    # surface than an agent needs. udisks2's daemon, client, D-Bus policy and
+    # activation file, polkit actions, unit, udev rules and config (with
+    # Sengu's NTFS mount options) go. Nor are there network shares: their
+    # polkit actions and rule went with the update service's files above (the
+    # last check holds that), and their logout unit goes here.
+    ( rm -rf /usr/bin/udisksctl /usr/sbin/umount.udisks2 /usr/lib/udisks2 \
       /usr/lib/libudisks2.so* /usr/include/udisks2 /usr/lib/pkgconfig/udisks2.pc \
       /usr/lib/systemd/system/udisks2.service \
       /usr/lib/tmpfiles.d/udisks2.conf /usr/lib/udev/rules.d/80-udisks2.rules \
@@ -401,12 +402,12 @@ RUN rm -rf /usr/bin/udisksctl /usr/sbin/umount.udisks2 /usr/lib/udisks2 \
       /usr/lib/systemd/system/user@.service.d/50-sengu-shares-logout.conf && \
     ! test -e /usr/bin/udisksctl && ! test -e /usr/lib/udisks2 && \
     ! test -e /etc/udisks2/mount_options.conf && \
-    ! grep -rqs 'io.kairos.sengu-update.shares' /usr/share/polkit-1
-# GVfs goes with udisks2: its volume monitor has no udisks2 to read, and the
-# appliance has no file manager. Every file of the gvfs stage (the list it
-# wrote) goes, then the GIO module cache and the schemas are built again
-# without it.
-RUN test -f /usr/share/sengu/gvfs.files && \
+    ! grep -rqs 'io.kairos.sengu-update.shares' /usr/share/polkit-1 ) && \
+    # GVfs goes with udisks2: its volume monitor has no udisks2 to read, and the
+    # appliance has no file manager. Every file of the gvfs stage (the list it
+    # wrote) goes, then the GIO module cache and the schemas are built again
+    # without it.
+    ( test -f /usr/share/sengu/gvfs.files && \
     xargs rm -f < /usr/share/sengu/gvfs.files && \
     rm -rf /usr/lib/gvfs /usr/share/gvfs && \
     gio-querymodules /usr/lib/gio/modules && \
@@ -414,16 +415,16 @@ RUN test -f /usr/share/sengu/gvfs.files && \
     ! test -e /usr/lib/gio/modules/libgvfsdbus.so && ! test -e /usr/lib/gio/modules/libgioremote-volume-monitor.so && \
     ! grep -qsE 'gvfs|gioremote' /usr/lib/gio/modules/giomodule.cache && \
     ! test -e /usr/share/dbus-1/services/org.gtk.vfs.Daemon.service && \
-    ! test -e /usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service
-# No firmware updater: the appliance is a VM (no system firmware to update)
-# with no tray and no Sengu System to offer one, and fwupd's daemon, LVFS
-# downloads and polkit rule are surface it does not need. fwupd's binaries,
-# private libraries, units (and the timer link and Sengu's drop-ins),
-# D-Bus policy and activation, polkit actions and rules, LVFS remotes and
-# keys, sysusers file and its fwupd-refresh user go. libsqlite3 and libxmlb
-# stay: they are plain libraries, and Flatpak links libxmlb. libusb is on the
-# printing list and goes with printing, below.
-RUN rm -rf /usr/bin/fwupdmgr /usr/bin/fwupdtool /usr/bin/dbxtool /usr/lib/fwupd /usr/lib/fwupd-[0-9]* \
+    ! test -e /usr/share/dbus-1/services/org.gtk.vfs.UDisks2VolumeMonitor.service ) && \
+    # No firmware updater: the appliance is a VM (no system firmware to update)
+    # with no tray and no Sengu System to offer one, and fwupd's daemon, LVFS
+    # downloads and polkit rule are surface it does not need. fwupd's binaries,
+    # private libraries, units (and the timer link and Sengu's drop-ins),
+    # D-Bus policy and activation, polkit actions and rules, LVFS remotes and
+    # keys, sysusers file and its fwupd-refresh user go. libsqlite3 and libxmlb
+    # stay: they are plain libraries, and Flatpak links libxmlb. libusb is on the
+    # printing list and goes with printing, below.
+    ( rm -rf /usr/bin/fwupdmgr /usr/bin/fwupdtool /usr/bin/dbxtool /usr/lib/fwupd /usr/lib/fwupd-[0-9]* \
       /usr/lib/libfwupd.so* /usr/share/fwupd /etc/fwupd /etc/pki/fwupd /etc/pki/fwupd-metadata \
       /usr/lib/systemd/system/fwupd.service /usr/lib/systemd/system/fwupd-refresh.service \
       /usr/lib/systemd/system/fwupd-refresh.timer /usr/lib/systemd/system/fwupd-refresh.timer.d \
@@ -440,25 +441,25 @@ RUN rm -rf /usr/bin/fwupdmgr /usr/bin/fwupdtool /usr/bin/dbxtool /usr/lib/fwupd 
     { ! grep -q '^fwupd-refresh:' /etc/passwd || userdel fwupd-refresh; } && \
     ! test -e /usr/bin/fwupdmgr && ! ls /usr/lib/systemd/system/fwupd* >/dev/null 2>&1 && \
     ! grep -rqs 'org.freedesktop.fwupd' /usr/share/polkit-1 /usr/share/dbus-1 && \
-    ! grep -q '^fwupd-refresh:' /etc/passwd
-# exfatprogs is there only for udisks2's Format (the Disks page). The desktop
-# image copies it to /usr/bin; remove it from /usr/sbin too in case a base
-# image puts it there.
-RUN for b in mkfs.exfat fsck.exfat tune.exfat exfatlabel dump.exfat exfat2img; do \
+    ! grep -q '^fwupd-refresh:' /etc/passwd ) && \
+    # exfatprogs is there only for udisks2's Format (the Disks page). The desktop
+    # image copies it to /usr/bin; remove it from /usr/sbin too in case a base
+    # image puts it there.
+    ( for b in mkfs.exfat fsck.exfat tune.exfat exfatlabel dump.exfat exfat2img; do \
       rm -f /usr/sbin/$b /usr/bin/$b && \
       ! test -e /usr/sbin/$b && ! test -e /usr/bin/$b || exit 1; \
-    done
-# No company VPN service and no incoming Bluetooth files: both ask their
-# questions through the tray's agents (NetworkManager's SecretAgent for the
-# OpenConnect login, obexd's Agent1 for a file), and the appliance runs no
-# tray, so a connect would wait for a password nobody is asked for, and
-# obexd would take files with nobody to accept them. NetworkManager-
-# openconnect (the plugin, its service, D-Bus policy, user and licence) and
-# obexd (its binary, user unit and D-Bus activation) go; the openconnect CLI
-# and WireGuard stay. NetworkManager's own D-Bus policy names the plugin's
-# service too, so the check looks for a policy that owns the name (own or own_prefix) or a .name
-# file that declares it, not for the name anywhere.
-RUN rm -rf /usr/lib/NetworkManager/VPN/nm-openconnect-service.name \
+    done ) && \
+    # No company VPN service and no incoming Bluetooth files: both ask their
+    # questions through the tray's agents (NetworkManager's SecretAgent for the
+    # OpenConnect login, obexd's Agent1 for a file), and the appliance runs no
+    # tray, so a connect would wait for a password nobody is asked for, and
+    # obexd would take files with nobody to accept them. NetworkManager-
+    # openconnect (the plugin, its service, D-Bus policy, user and licence) and
+    # obexd (its binary, user unit and D-Bus activation) go; the openconnect CLI
+    # and WireGuard stay. NetworkManager's own D-Bus policy names the plugin's
+    # service too, so the check looks for a policy that owns the name (own or own_prefix) or a .name
+    # file that declares it, not for the name anywhere.
+    ( rm -rf /usr/lib/NetworkManager/VPN/nm-openconnect-service.name \
       /usr/libexec/nm-openconnect-service /usr/libexec/nm-openconnect-service-openconnect-helper \
       /usr/lib/NetworkManager/libnm-vpn-plugin-openconnect*.so \
       /usr/share/dbus-1/system.d/nm-openconnect-service.conf /etc/dbus-1/system.d/nm-openconnect-service.conf \
@@ -478,17 +479,17 @@ RUN rm -rf /usr/lib/NetworkManager/VPN/nm-openconnect-service.name \
     ! test -e /usr/libexec/bluetooth/obexd || fail "obexd is left"; \
     left=$(grep -rls 'org.bluez.obex' /usr/share/dbus-1/services /usr/lib/systemd/user || true); \
     [ -z "$left" ] || fail "obex files left: $left"; \
-    test -x /usr/bin/openconnect || fail "the openconnect CLI is missing"
-# No printing. An agent prints nothing, and CUPS, cups-browsed, Avahi and
-# ipp-usb are services that listen, browse the network and take documents
-# from anyone on the machine. Every file of the i3 image's printing stage
-# goes (its list, /usr/share/sengu/printing.files), then the unit links
-# (also the ones systemctl enable made from the units' [Install] sections:
-# printer.target.wants/cups.service, multi-user.target.wants/cups.path),
-# the D-Bus activation alias, /etc/cups, /etc/avahi and GTK's CUPS print
-# backend (the GTK built above has print_backends=file only, so it would not
-# load it, but it links libcups, which is gone).
-RUN while IFS= read -r f; do rm -f "$f"; done < /usr/share/sengu/printing.files && \
+    test -x /usr/bin/openconnect || fail "the openconnect CLI is missing" ) && \
+    # No printing. An agent prints nothing, and CUPS, cups-browsed, Avahi and
+    # ipp-usb are services that listen, browse the network and take documents
+    # from anyone on the machine. Every file of the i3 image's printing stage
+    # goes (its list, /usr/share/sengu/printing.files), then the unit links
+    # (also the ones systemctl enable made from the units' [Install] sections:
+    # printer.target.wants/cups.service, multi-user.target.wants/cups.path),
+    # the D-Bus activation alias, /etc/cups, /etc/avahi and GTK's CUPS print
+    # backend (the GTK built above has print_backends=file only, so it would not
+    # load it, but it links libcups, which is gone).
+    ( while IFS= read -r f; do rm -f "$f"; done < /usr/share/sengu/printing.files && \
     rm -rf /etc/cups /etc/avahi /etc/ipp-usb /usr/lib/cups /usr/share/cups /usr/share/ipp-usb \
       /usr/share/ghostscript /var/lib/cups /var/spool/cups /var/cache/cups \
       /etc/systemd/system/multi-user.target.wants/cups.service \
@@ -505,4 +506,6 @@ RUN while IFS= read -r f; do rm -f "$f"; done < /usr/share/sengu/printing.files 
     done && \
     ! ls /usr/lib/libcups.so* /usr/lib/libavahi-*.so* >/dev/null 2>&1 || fail "printing libraries are left" && \
     ! find /etc/systemd /usr/lib/systemd /usr/lib/udev -name 'cups*' -o -name 'avahi*' -o -name '*ipp-usb*' | grep -q . || fail "printing units are left" && \
-    ! test -e /usr/lib/gtk-3.0/3.0.0/printbackends/libprintbackend-cups.so || fail "GTK's CUPS backend is left"
+    ! test -e /usr/lib/gtk-3.0/3.0.0/printbackends/libprintbackend-cups.so || fail "GTK's CUPS backend is left" )
+# The label follows the file: inherited from the i3 base it would say `i3`.
+LABEL io.kairos.sengu.flavor="agent"
