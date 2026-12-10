@@ -48,7 +48,7 @@ func TestClassifyTrustedBootTrustsOnlyTheUKILineByName(t *testing.T) {
 	rel := tbRel()
 	pub := []Latest{{Tag: "v0.0.4"}}
 	for _, flavor := range []string{"sway", "niri"} {
-		v, err := Classify(policyInfo(t, rel.ImageRepo+":"+flavor+"-uki-v0.0.4", nil), rel, pub)
+		v, err := Classify(policyInfo(t, rel.ImageRepo+":"+flavor+"-uki-v0.0.4", nil), rel, pub, ChannelReleases)
 		want := Verdict{Flavor: flavor, Version: "v0.0.4", GPU: lineUKI, Trusted: true, Sengu: true}
 		if err != nil || v != want {
 			t.Errorf("%s: got %+v, %v; want %+v", flavor, v, err, want)
@@ -56,7 +56,7 @@ func TestClassifyTrustedBootTrustsOnlyTheUKILineByName(t *testing.T) {
 	}
 	srv := tbRel()
 	srv.Flavor = flavorServer
-	v, err := Classify(policyInfo(t, rel.ImageRepo+":server-uki-v0.0.4", nil), srv, pub)
+	v, err := Classify(policyInfo(t, rel.ImageRepo+":server-uki-v0.0.4", nil), srv, pub, ChannelReleases)
 	if err != nil || !v.Trusted || v.Flavor != flavorServer {
 		t.Errorf("server: got %+v, %v", v, err)
 	}
@@ -71,7 +71,7 @@ func TestClassifyTrustedBootRefusesTheOtherLines(t *testing.T) {
 		rel.ImageRepo + ":niri-v0.0.4",
 		"example.com/other/img:latest",
 	} {
-		if _, err := Classify(policyInfo(t, ref, nil), rel, pub); !errors.Is(err, ErrNeedsTrustedBoot) {
+		if _, err := Classify(policyInfo(t, ref, nil), rel, pub, ChannelReleases); !errors.Is(err, ErrNeedsTrustedBoot) {
 			t.Errorf("%s: got %v, want ErrNeedsTrustedBoot", ref, err)
 		}
 	}
@@ -81,13 +81,13 @@ func TestClassifyTrustedBootRefusesTheOtherLines(t *testing.T) {
 		if tb != "" {
 			labels[labelTrustedBoot] = tb
 		}
-		if _, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, pub); !errors.Is(err, ErrNeedsTrustedBoot) {
+		if _, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, pub, ChannelReleases); !errors.Is(err, ErrNeedsTrustedBoot) {
 			t.Errorf("trusted-boot=%q: got %v, want ErrNeedsTrustedBoot", tb, err)
 		}
 	}
 	// A label that is neither true nor false is not trusted as a UKI.
 	labels := map[string]string{labelFlavor: "sway", labelVersion: "v0.0.4", labelTrustedBoot: "yes"}
-	if _, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, pub); err == nil {
+	if _, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, pub, ChannelReleases); err == nil {
 		t.Error("trusted-boot=yes: accepted")
 	}
 }
@@ -105,7 +105,7 @@ func TestClassifyTrustedBootRejectsUKILookalikes(t *testing.T) {
 		"ghcr.io/evil/sengu:sway-uki-v0.0.4",               // other repo
 		rel.ImageRepo + ":sway-uki-v0.0.4@sha256:" + hex64, // resolved by digest
 	} {
-		if v, err := Classify(policyInfo(t, ref, nil), rel, pub); err == nil {
+		if v, err := Classify(policyInfo(t, ref, nil), rel, pub, ChannelReleases); err == nil {
 			t.Errorf("%s: accepted as %+v", ref, v)
 		}
 	}
@@ -113,7 +113,7 @@ func TestClassifyTrustedBootRejectsUKILookalikes(t *testing.T) {
 
 func TestClassifyTrustedBootByLabel(t *testing.T) {
 	want := Verdict{Flavor: "sway", Version: "v0.0.4", GPU: lineUKI, Sengu: true}
-	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", ukiLabels), tbRel(), nil); err != nil || v != want {
+	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", ukiLabels), tbRel(), nil, ChannelReleases); err != nil || v != want {
 		t.Fatalf("got %+v, %v; want %+v", v, err, want)
 	}
 	// The labels from before the rename count too.
@@ -121,7 +121,7 @@ func TestClassifyTrustedBootByLabel(t *testing.T) {
 		legacyLabelPrefix + "flavor": "sway", legacyLabelPrefix + "version": "v0.0.4",
 		legacyLabelPrefix + "trusted-boot": "true",
 	}
-	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", legacy), tbRel(), nil); err != nil || v != want {
+	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", legacy), tbRel(), nil, ChannelReleases); err != nil || v != want {
 		t.Fatalf("legacy labels: got %+v, %v", v, err)
 	}
 }
@@ -130,11 +130,11 @@ func TestClassifyTrustedBootByLabel(t *testing.T) {
 func TestClassifyTrustedBootKeepsTheAgentAndEditionGuards(t *testing.T) {
 	rel := tbRel()
 	agent := map[string]string{labelFlavor: "agent", labelVersion: "v0.0.4", labelTrustedBoot: "true"}
-	if _, err := Classify(policyInfo(t, "example.com/x:y", agent), rel, nil); !errors.Is(err, ErrAgentImage) {
+	if _, err := Classify(policyInfo(t, "example.com/x:y", agent), rel, nil, ChannelReleases); !errors.Is(err, ErrAgentImage) {
 		t.Errorf("agent: got %v", err)
 	}
 	pub := []Latest{{Tag: "v0.0.4"}}
-	if _, err := Classify(policyInfo(t, rel.ImageRepo+":server-uki-v0.0.4", nil), rel, pub); !errors.Is(err, ErrServerImage) {
+	if _, err := Classify(policyInfo(t, rel.ImageRepo+":server-uki-v0.0.4", nil), rel, pub, ChannelReleases); !errors.Is(err, ErrServerImage) {
 		t.Errorf("server on a desktop: got %v", err)
 	}
 }
@@ -149,13 +149,13 @@ func TestClassifyGRUBRefusesUKIImages(t *testing.T) {
 		"label on release tag": policyInfo(t, rel.ImageRepo+":sway-v0.0.4", ukiLabels),
 		"legacy label":         policyInfo(t, "example.com/other/img:latest", map[string]string{legacyLabelPrefix + "trusted-boot": "true"}),
 	} {
-		if _, err := Classify(info, rel, pub); !errors.Is(err, ErrTrustedBootImage) {
+		if _, err := Classify(info, rel, pub, ChannelReleases); !errors.Is(err, ErrTrustedBootImage) {
 			t.Errorf("%s: got %v, want ErrTrustedBootImage", name, err)
 		}
 	}
 	// trusted-boot=false is a normal image.
 	labels := map[string]string{labelFlavor: "sway", labelVersion: "v0.0.4", labelTrustedBoot: "false"}
-	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, nil); err != nil || !v.Sengu {
+	if v, err := Classify(policyInfo(t, "example.com/other/img:latest", labels), rel, nil, ChannelReleases); err != nil || !v.Sengu {
 		t.Errorf("trusted-boot=false: got %+v, %v", v, err)
 	}
 }
@@ -168,7 +168,7 @@ func TestClassifyGRUBLinesUnchanged(t *testing.T) {
 		rel.ImageRepo + ":niri-v0.0.4":    {Flavor: "niri", Version: "v0.0.4", GPU: gpuFull, Trusted: true, Sengu: true},
 		rel.ImageRepo + ":niri-vm-v0.0.4": {Flavor: "niri", Version: "v0.0.4", GPU: gpuVM, Trusted: true, Sengu: true},
 	} {
-		if v, err := Classify(policyInfo(t, ref, nil), rel, pub); err != nil || v != want {
+		if v, err := Classify(policyInfo(t, ref, nil), rel, pub, ChannelReleases); err != nil || v != want {
 			t.Errorf("%s: got %+v, %v; want %+v", ref, v, err, want)
 		}
 	}

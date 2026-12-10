@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kairos-io/sengu/pkg/isorelease"
 )
 
 // State is where the daemon's one job stands. The D-Bus API sends it as a
@@ -55,6 +57,16 @@ type Status struct {
 	// automatic run installed it (AutoUpdate).
 	Staged     string
 	StagedAuto bool
+	// Channel is the update channel, "releases" or "main". On Main, Latest
+	// is the stamp of the <flavor>-main image, not a release tag.
+	Channel string
+	// ReturnTo is the newest release, on Releases only and only while the
+	// installed version is a main build: the "return to releases" offer.
+	// It is never announced as an update.
+	ReturnTo string
+	// MainMissing says that on Main the last check found no <flavor>-main
+	// image: no development build is published yet. A normal state.
+	MainMissing bool
 }
 
 // The reboot marker's first word, and Status.Pending. Only "installed" means
@@ -114,6 +126,12 @@ var (
 	// ErrStopping refuses a job once the daemon got a stop signal. A client
 	// sees it as Exiting and can call again, which starts a new instance.
 	ErrStopping = errors.New("the update service is exiting; call again to start a new one")
+
+	// ErrMainMoved refuses to install the Main channel's image when its tag
+	// no longer points at the digest the user reviewed, or no longer exists:
+	// CI replaces it and deletes the image it replaced. The daemon checks
+	// again, so the new build is offered.
+	ErrMainMoved = errors.New("A newer development build was published. Check again.")
 
 	errUnmanaged       = errors.New("this system has no sengu release file, so it is not updated from here")
 	errNothingToCancel = errors.New("no job to cancel")
@@ -194,7 +212,7 @@ type Daemon struct {
 	state      State
 	channel    Channel // the update channel, from channelOEM (channel.go)
 	pending    string  // the marker's word while state is reboot-pending
-	latest     string
+	latest     string  // the newest release tag, or on Main the remote stamp
 	detail     string
 	job        *job
 	onChange   []func(Status)
@@ -207,6 +225,8 @@ type Daemon struct {
 	// stopping is set by Stop: the process is about to exit, so no job
 	// starts, not even from a call that was already in progress.
 	stopping bool
+	// mainMissing: on Main, the last check found no <flavor>-main image.
+	mainMissing bool
 
 	wg sync.WaitGroup // running Apply jobs; tests wait on it
 
@@ -265,7 +285,11 @@ func NewDaemon(b Backend) *Daemon {
 	}
 	d.rel, d.managed = rel, true
 	if b, err := os.ReadFile(latestFile()); err == nil {
-		if tag := strings.TrimSpace(string(b)); strictTag.MatchString(tag) {
+		// The file holds what the last check found: a release tag, or a
+		// stamp on Main. Only a value of the current channel's kind is
+		// taken back, so a channel change never shows the other kind.
+		tag := strings.TrimSpace(string(b))
+		if d.channel == ChannelMain && isorelease.IsMainBuild(tag) || d.channel != ChannelMain && strictTag.MatchString(tag) {
 			d.latest = tag
 		}
 	}
@@ -320,7 +344,27 @@ func (d *Daemon) statusLocked() Status {
 
 		Staged:     d.stagedLocked(),
 		StagedAuto: d.stagedLocked() != "" && d.stagedAuto,
+
+		Channel:     string(d.channelLocked()),
+		ReturnTo:    d.returnToLocked(),
+		MainMissing: d.channelLocked() == ChannelMain && d.mainMissing,
 	}
+}
+
+func (d *Daemon) channelLocked() Channel {
+	if d.channel == "" {
+		return ChannelReleases
+	}
+	return d.channel
+}
+
+// returnToLocked is Status.ReturnTo: on Releases, with a main build
+// installed, the newest release the last check found.
+func (d *Daemon) returnToLocked() string {
+	if d.channelLocked() != ChannelReleases || !isorelease.IsMainBuild(d.rel.Version) || !strictTag.MatchString(d.latest) {
+		return ""
+	}
+	return d.latest
 }
 
 func (d *Daemon) stagedLocked() string {
@@ -433,9 +477,68 @@ func (d *Daemon) fetchReleases(ctx context.Context) ([]Latest, error) {
 	return published, nil
 }
 
-// Check asks GitHub for the published releases. On an unmanaged system it
-// does nothing, not even a request. While a reboot is pending it only updates
-// Latest: the pending install matters more than any newer release.
+// mainLatest resolves the Main channel's image, rel.MainImage(), and returns
+// it with its stamp (its version label). A tag that does not exist is not
+// an error: it returns a zero ImageInfo and "", no build is published yet.
+func (d *Daemon) mainLatest(ctx context.Context) (ImageInfo, string, error) {
+	return resolveMain(ctx, d.rel)
+}
+
+// resolveMain is mainLatest for rel; `sengu status` calls it too.
+func resolveMain(ctx context.Context, rel Release) (ImageInfo, string, error) {
+	r, err := ParseRef(rel.MainImage())
+	if err != nil {
+		return ImageInfo{}, "", err
+	}
+	info, err := Resolve(ctx, r)
+	if errors.Is(err, ErrManifestUnknown) {
+		return ImageInfo{}, "", nil
+	}
+	if err != nil {
+		return ImageInfo{}, "", err
+	}
+	return info, label(info, labelVersion), nil
+}
+
+// mainUpdate says whether stamp, the Main image's, is an update for the
+// installed version: a main build newer than the installed one, or any main
+// build when a release is installed.
+func mainUpdate(stamp, installed string) bool {
+	if !isorelease.IsMainBuild(stamp) {
+		return false
+	}
+	return !isorelease.IsMainBuild(installed) || isorelease.MainNewer(stamp, installed)
+}
+
+// checkResult is what Check found: the latest version of the channel, and
+// on Main whether the image is missing.
+type checkResult struct {
+	latest  string
+	missing bool
+}
+
+// lookup asks the channel ch for its latest version: GitHub's releases on
+// Releases, the <flavor>-main image on Main.
+func (d *Daemon) lookup(ctx context.Context, ch Channel) (checkResult, error) {
+	if ch == ChannelMain {
+		info, stamp, err := d.mainLatest(ctx)
+		if err != nil {
+			return checkResult{}, err
+		}
+		return checkResult{latest: stamp, missing: info.Digest == ""}, nil
+	}
+	published, err := d.fetchReleases(ctx)
+	if err != nil {
+		return checkResult{}, err
+	}
+	return checkResult{latest: newest(published)}, nil
+}
+
+// Check asks the channel for its latest version: GitHub for the published
+// releases, or on Main the registry for the <flavor>-main image. On an
+// unmanaged system it does nothing, not even a request. While a reboot is
+// pending it only updates Latest: the pending install matters more than any
+// newer release.
 func (d *Daemon) Check(ctx context.Context) error {
 	d.mu.Lock()
 	if !d.managed {
@@ -453,6 +556,7 @@ func (d *Daemon) Check(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pending := d.state == StateRebootPending
+	ch := d.channelLocked()
 	j := &job{cancel: cancel, prev: d.state, prevDetail: d.detail}
 	if !pending {
 		d.job = j
@@ -460,7 +564,7 @@ func (d *Daemon) Check(ctx context.Context) error {
 	}
 	d.mu.Unlock()
 
-	published, err := d.fetchReleases(ctx)
+	found, err := d.lookup(ctx, ch)
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -468,7 +572,7 @@ func (d *Daemon) Check(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		d.setLatestLocked(newest(published))
+		d.setFoundLocked(ch, found)
 		d.queueLocked(event{status: d.statusLocked()})
 		return nil
 	}
@@ -481,16 +585,38 @@ func (d *Daemon) Check(ctx context.Context) error {
 		d.setLocked(StateError, "could not check for updates: "+err.Error())
 		return err
 	}
-	d.setLatestLocked(newest(published))
+	if ch != d.channelLocked() {
+		// The channel changed while this check ran; its answer is the
+		// other channel's. Idle until the next check.
+		d.setLocked(StateIdle, "")
+		return nil
+	}
+	d.setFoundLocked(ch, found)
 	pin, _ := LoadPin()
 	// A pin means the user chose this image on purpose; "latest" stays in
-	// Status for the menu, but no update is announced.
-	if pin == "" && Newer(d.latest, d.rel.Version) {
+	// Status for the menu, but no update is announced. On Releases a main
+	// build installed is offered the newest release as ReturnTo, never as
+	// an update (Newer would call any release newer than a stamp).
+	update := Newer(d.latest, d.rel.Version) && !isorelease.IsMainBuild(d.rel.Version)
+	if ch == ChannelMain {
+		update = mainUpdate(d.latest, d.rel.Version)
+	}
+	if pin == "" && update {
 		d.setLocked(StateUpdateAvailable, "")
 	} else {
 		d.setLocked(StateUpToDate, "")
 	}
 	return nil
+}
+
+// setFoundLocked records a check's result, unless the channel changed while
+// it ran: a result of the other channel would show the wrong kind.
+func (d *Daemon) setFoundLocked(ch Channel, found checkResult) {
+	if ch != d.channelLocked() {
+		return
+	}
+	d.setLatestLocked(found.latest)
+	d.mainMissing = found.missing
 }
 
 // Releases lists the published releases, newest first.
@@ -517,7 +643,7 @@ func (d *Daemon) evaluate(ctx context.Context, r ImageRef, advanced bool) (Image
 	if err != nil {
 		return info, Verdict{}, nil, fmt.Errorf("could not list the published releases: %w", err)
 	}
-	v, err := Classify(info, d.rel, published)
+	v, err := Classify(info, d.rel, published, d.Channel())
 	if err == nil && !v.Trusted {
 		err = ErrNotRelease
 	}
@@ -563,6 +689,16 @@ func (d *Daemon) apply(ref, digest string, advanced, auto bool) error {
 	if !sha256Digest.MatchString(digest) {
 		return fmt.Errorf("%q is not a sha256 digest", digest)
 	}
+	// The Main image is replaced, and the old one deleted, on every build
+	// of main: say so at once, before a job starts, when the tag no longer
+	// points at what the user reviewed. A registry that cannot be reached
+	// says nothing here; the job resolves again and fails on its own.
+	if d.isMainRef(r) {
+		if info, err := Resolve(context.Background(), r); errors.Is(err, ErrManifestUnknown) || err == nil && info.Digest != digest {
+			d.mainMoved()
+			return ErrMainMoved
+		}
+	}
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -589,11 +725,31 @@ func (d *Daemon) apply(ref, digest string, advanced, auto bool) error {
 	return nil
 }
 
+// isMainRef says whether r is this system's Main channel image, by tag.
+func (d *Daemon) isMainRef(r ImageRef) bool {
+	return d.managed && r.Digest == "" && r.Repo() == d.rel.ImageRepo && r.Tag == isorelease.MainTag(d.rel.Flavor)
+}
+
+// mainMoved runs a Check in the background after ErrMainMoved, so Status
+// offers the build that replaced the reviewed one. A Check that cannot
+// start (another job) is logged only.
+func (d *Daemon) mainMoved() {
+	go func() {
+		if err := d.Check(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "sengu: check after the development build moved:", err)
+		}
+	}()
+}
+
 func (d *Daemon) run(ctx context.Context, j *job, r ImageRef, ref, digest string, advanced bool) {
 	defer d.wg.Done()
 	defer j.cancel()
 
 	info, v, published, err := d.evaluate(ctx, r, advanced)
+	moved := false
+	if d.isMainRef(r) && (errors.Is(err, ErrManifestUnknown) || err == nil && info.Digest != digest) {
+		err, moved = ErrMainMoved, true
+	}
 	if err == nil && info.Digest != digest {
 		err = fmt.Errorf("%s now resolves to digest %s, not the reviewed %s; inspect it again", ref, info.Digest, digest)
 	}
@@ -628,9 +784,13 @@ func (d *Daemon) run(ctx context.Context, j *job, r ImageRef, ref, digest string
 		if j.auto {
 			d.recordAuto(autoOutcome{Result: autoFailed, Version: v.Version, Detail: "Nothing changed: " + err.Error()})
 		}
+		if moved {
+			d.mainMoved()
+		}
 		return
 	}
-	if l := newest(published); l != "" {
+	// Latest is the channel's: a release tag on Releases only.
+	if l := newest(published); l != "" && d.channelLocked() == ChannelReleases {
 		d.setLatestLocked(l)
 	}
 	// From here on Cancel refuses, so the job cannot be abandoned mid-write.
@@ -690,7 +850,8 @@ func (d *Daemon) run(ctx context.Context, j *job, r ImageRef, ref, digest string
 	// A pin keeps "update available" quiet after a deliberate choice. The
 	// newest published release of any flavor is not a choice to keep: it is
 	// "install latest" or "switch desktop".
-	if v.Trusted && v.Version == newest(published) {
+	// Nor is the Main channel's own image: its tag moves to each new build.
+	if v.Trusted && (v.Version == newest(published) || d.isMainRef(r)) {
 		err = ClearPin()
 	} else {
 		err = SavePin(ref)

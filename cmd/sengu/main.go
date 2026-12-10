@@ -269,10 +269,19 @@ func cmdStatus(name string, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "Pin:        %s\n", orNone(currentPin()))
 	}
 
+	if rel.Flavor != flavorAgent && currentChannel() == ChannelMain {
+		return mainStatus(name, rel, stdout, stderr)
+	}
 	latest, err := FetchLatest(context.Background(), rel.GitHubRepo, rel.TrustedBoot)
 	if err != nil {
 		fmt.Fprintln(stderr, "sengu: could not check for updates:", err)
 		return exitError
+	}
+	if isorelease.IsMainBuild(rel.Version) {
+		// A development build on Releases: the newest release is a way
+		// back, not an update.
+		fmt.Fprintf(stdout, "Latest:     %s. This is a development build; `sengu upgrade --version %s` returns to releases.\n", latest.Tag, latest.Tag)
+		return exitOK
 	}
 	if !Newer(latest.Tag, rel.Version) {
 		fmt.Fprintf(stdout, "Latest:     %s, you are up to date.\n", latest.Tag)
@@ -285,6 +294,42 @@ func cmdStatus(name string, args []string, stdout, stderr io.Writer) int {
 		return exitUpdate
 	}
 	return exitOK
+}
+
+// mainStatus is the end of cmdStatus on the Main channel: the stamp of the
+// <flavor>-main image against the installed version.
+func mainStatus(name string, rel Release, stdout, stderr io.Writer) int {
+	fmt.Fprintln(stdout, "Channel:    main (development builds)")
+	info, stamp, err := resolveMain(context.Background(), rel)
+	if err != nil {
+		fmt.Fprintln(stderr, "sengu: could not check for updates:", err)
+		return exitError
+	}
+	switch {
+	case info.Digest == "":
+		fmt.Fprintln(stdout, "Latest:     No development build is published yet.")
+		return exitOK
+	case !mainUpdate(stamp, rel.Version):
+		fmt.Fprintf(stdout, "Latest:     %s, you are up to date.\n", orUnknown(stamp))
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "Latest:     %s is available.\n", stamp)
+	if name == "check" {
+		return exitUpdate
+	}
+	return exitOK
+}
+
+// currentChannel asks the daemon for the update channel, and reads the
+// setting when it is not there.
+func currentChannel() Channel {
+	if c, err := dialDaemon(); err == nil {
+		defer c.Close()
+		if st, err := c.Status(); err == nil && st.Channel != "" {
+			return Channel(st.Channel)
+		}
+	}
+	return loadChannel()
 }
 
 // pauseOnError keeps a terminal the tray opened from closing over an error:

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/kairos-io/sengu/pkg/isorelease"
 )
 
 // Latest is the newest published release, as GitHub reports it.
@@ -105,6 +107,11 @@ func hasManifest(assets []releaseAsset, trustedBoot bool) bool {
 	return false
 }
 
+// mainLike says whether tag names a main build or the Main channel's tag.
+func mainLike(tag string) bool {
+	return isorelease.IsMainBuild(tag) || tag == isorelease.MainTagSuffix || strings.HasSuffix(tag, "-"+isorelease.MainTagSuffix)
+}
+
 // FetchReleases lists the repository's installable releases, newest first,
 // so the user can deliberately install an older one. Drafts, prereleases and
 // releases with no uploaded manifest (see hasManifest; trustedBoot asks for
@@ -121,7 +128,10 @@ func FetchReleases(ctx context.Context, repo string, trustedBoot bool) ([]Latest
 	}
 	var out []Latest
 	for _, r := range raw {
-		if r.Draft || r.Prerelease || r.Tag == "" || !hasManifest(r.Assets, trustedBoot) {
+		// A main build is never a release, whatever GitHub calls it: the
+		// Main channel's images are not on GitHub Releases, and a release
+		// named like one (a stamp, "main", "<flavor>-main") is left out.
+		if r.Draft || r.Prerelease || r.Tag == "" || mainLike(r.Tag) || !hasManifest(r.Assets, trustedBoot) {
 			continue
 		}
 		out = append(out, r.Latest)

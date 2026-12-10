@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 
 	"github.com/godbus/dbus/v5"
@@ -47,6 +48,9 @@ type channelFile struct {
 	} `yaml:"sengu_channel"`
 }
 
+// channelLog takes the channel's log lines; the tests quiet it.
+var channelLog = log.New(os.Stderr, "sengu: ", 0)
+
 // loadChannel reads the setting. No file is Releases; so is a file that
 // cannot be read or parsed, or names another channel, with a log line.
 func loadChannel() Channel {
@@ -55,23 +59,23 @@ func loadChannel() Channel {
 		return ChannelReleases
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sengu: the update channel is releases:", err)
+		channelLog.Println("the update channel is releases:", err)
 		return ChannelReleases
 	}
 	var f channelFile
 	if err := yaml.Unmarshal(b, &f); err != nil {
-		fmt.Fprintf(os.Stderr, "sengu: the update channel is releases: %s: %v\n", channelOEM, err)
+		channelLog.Printf("the update channel is releases: %s: %v", channelOEM, err)
 		return ChannelReleases
 	}
 	if f.Channel == nil {
-		fmt.Fprintf(os.Stderr, "sengu: the update channel is releases: %s has no sengu_channel key\n", channelOEM)
+		channelLog.Printf("the update channel is releases: %s has no sengu_channel key", channelOEM)
 		return ChannelReleases
 	}
 	switch c := Channel(f.Channel.Channel); c {
 	case ChannelReleases, ChannelMain:
 		return c
 	}
-	fmt.Fprintf(os.Stderr, "sengu: the update channel is releases: %s names the channel %q\n", channelOEM, f.Channel.Channel)
+	channelLog.Printf("the update channel is releases: %s names the channel %q", channelOEM, f.Channel.Channel)
 	return ChannelReleases
 }
 
@@ -127,29 +131,53 @@ func (d *Daemon) Channel() Channel {
 // current value changes nothing. A failed check is logged, not returned:
 // the channel is set, and Status carries the check's error.
 func (d *Daemon) SetChannel(ctx context.Context, c Channel) error {
+	changed, err := d.setChannel(c)
+	if err != nil || !changed {
+		return err
+	}
+	d.checkAfterChannel(ctx, c)
+	return nil
+}
+
+// setChannel validates, saves and sets c, and says whether it changed.
+func (d *Daemon) setChannel(c Channel) (bool, error) {
 	switch c {
 	case ChannelReleases, ChannelMain:
 	default:
-		return fmt.Errorf("%w, not %q", errBadChannel, string(c))
+		return false, fmt.Errorf("%w, not %q", errBadChannel, string(c))
 	}
 	if c == ChannelMain {
 		if why := channelRefusal(d.rel); why != "" {
-			return channelRefused(why)
+			return false, channelRefused(why)
 		}
 	}
 	if d.Channel() == c {
-		return nil
+		return false, nil
 	}
 	if err := saveChannel(c); err != nil {
-		return err
+		return false, err
 	}
 	d.mu.Lock()
 	d.channel = c
-	d.mu.Unlock()
-	if err := d.Check(ctx); err != nil {
-		fmt.Fprintf(os.Stderr, "sengu: check after the channel change to %s: %v\n", c, err)
+	// What the last check found belongs to the other channel: forget it,
+	// so Status never shows a release tag on Main or a stamp on Releases.
+	// A check that runs now drops its result (setFoundLocked).
+	d.setLatestLocked("")
+	d.mainMissing = false
+	switch d.state {
+	case StateUpToDate, StateUpdateAvailable, StateError:
+		d.setLocked(StateIdle, "")
+	default:
+		d.queueLocked(event{status: d.statusLocked()})
 	}
-	return nil
+	d.mu.Unlock()
+	return true, nil
+}
+
+func (d *Daemon) checkAfterChannel(ctx context.Context, c Channel) {
+	if err := d.Check(ctx); err != nil {
+		channelLog.Printf("check after the channel change to %s: %v", c, err)
+	}
 }
 
 // The bus methods.
@@ -173,28 +201,38 @@ func (a busAPI) ChannelStatus() (map[string]dbus.Variant, *dbus.Error) {
 }
 
 // SetChannel sets the update channel: the settings action
-// (administrators, never a Flatpak app). It checks again, so it takes the
-// network slot as Check does.
+// (administrators, never a Flatpak app). The current value returns at once.
+// A new one is saved and set first, then checked when the network slot is
+// free; while another check or inspection holds it, the check is skipped
+// (the next one uses the new channel) and the call still succeeds.
 func (a busAPI) SetChannel(sender dbus.Sender, c string) *dbus.Error {
 	done, derr := a.s.enter()
 	if derr != nil {
 		return derr
 	}
 	defer done()
+	if Channel(c) == a.s.d.Channel() {
+		return nil
+	}
 	if err := a.s.authorize(sender, actionSettings); err != nil {
 		return err
 	}
 	if derr := a.s.notRestoring(); derr != nil {
 		return derr
 	}
-	free, derr := a.s.network()
-	if derr != nil {
-		return derr
-	}
-	defer free()
-	if err := a.s.d.SetChannel(context.Background(), Channel(c)); err != nil {
-		fmt.Fprintf(os.Stderr, "sengu: SetChannel %q: %v\n", c, err)
+	changed, err := a.s.d.setChannel(Channel(c))
+	if err != nil {
 		return busError(err)
 	}
+	if !changed {
+		return nil
+	}
+	free, derr := a.s.network()
+	if derr != nil {
+		channelLog.Printf("the channel is %s; its check is skipped while another check runs", c)
+		return nil
+	}
+	defer free()
+	a.s.d.checkAfterChannel(context.Background(), Channel(c))
 	return nil
 }

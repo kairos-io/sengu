@@ -166,6 +166,17 @@ var ErrNeedsCredentials = errors.New("needs registry credentials")
 // platform Sengu runs on.
 var ErrWrongPlatform = errors.New("image is not built for linux/amd64")
 
+// ErrManifestUnknown means the registry answered 404 for a manifest or blob:
+// the tag or digest does not exist. Errors match it with errors.Is, and
+// still read "<name> does not exist".
+var ErrManifestUnknown = errors.New("the image does not exist")
+
+// notFoundError is a 404 from the registry for name.
+type notFoundError string
+
+func (e notFoundError) Error() string        { return string(e) + " does not exist" }
+func (e notFoundError) Is(target error) bool { return target == ErrManifestUnknown }
+
 // ImageInfo is what an install needs to know about an image. Digest is the
 // digest of what the reference points at (the index for a multi-arch image),
 // because that is what kairos-agent pulls.
@@ -274,7 +285,7 @@ func (c *regClient) fetch(ctx context.Context, u, name, want string) ([]byte, st
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusNotFound:
-		return nil, "", fmt.Errorf("%s does not exist", name)
+		return nil, "", notFoundError(name)
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, "", fmt.Errorf("%s: %w", name, ErrNeedsCredentials)
 	default:

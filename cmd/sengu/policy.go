@@ -4,6 +4,8 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+
+	"github.com/kairos-io/sengu/pkg/isorelease"
 )
 
 // Image labels the Dockerfile's kairos stage writes (Task 11 uses the same
@@ -88,7 +90,10 @@ type Verdict struct {
 // and wins over every other signal, so a label cannot launder an agent image.
 // The edition check runs next, on the label and on a release repo tag, so a
 // server image cannot pass for a desktop one or the other way round.
-func Classify(info ImageInfo, rel Release, published []Latest) (Verdict, error) {
+//
+// On the Main channel, and only there, the system's own <flavor>-main image
+// is trusted by name: see mainTrusted. ch is the daemon's update channel.
+func Classify(info ImageInfo, rel Release, published []Latest, ch Channel) (Verdict, error) {
 	if label(info, labelFlavor) == "agent" || strings.HasPrefix(info.Ref.Tag, "agent-") {
 		return Verdict{}, ErrAgentImage
 	}
@@ -109,6 +114,13 @@ func Classify(info ImageInfo, rel Release, published []Latest) (Verdict, error) 
 	}
 	if uki {
 		return Verdict{}, ErrTrustedBootImage
+	}
+
+	// Main next, before the release names: it needs every one of its rules,
+	// and an image that fails one goes on to the rules below, which do not
+	// trust it (the tag is not a release, the stamp is not a version label).
+	if ch == ChannelMain && mainTrusted(info, rel) {
+		return Verdict{Flavor: rel.Flavor, Version: label(info, labelVersion), GPU: gpuFull, Trusted: true, Sengu: true}, nil
 	}
 
 	// Trusted by name: the repo and a tag that a published release maps to.
@@ -137,6 +149,20 @@ func Classify(info ImageInfo, rel Release, published []Latest) (Verdict, error) 
 		return Verdict{Flavor: flavor, Version: version, GPU: line, Sengu: true}, nil
 	}
 	return Verdict{}, ErrNotSengu
+}
+
+// mainTrusted is the Main channel's trust by name: the reference is exactly
+// <rel.ImageRepo>:<rel.Flavor>-main by tag, with no digest, and the labels
+// say it is a main build of the system's own flavor. Main builds are the
+// full line only, so the verdict's line is full.
+func mainTrusted(info ImageInfo, rel Release) bool {
+	if rel.ImageRepo == "" || rel.Flavor == "" || info.Ref.Digest != "" {
+		return false
+	}
+	if info.Ref.Repo() != rel.ImageRepo || info.Ref.Tag != isorelease.MainTag(rel.Flavor) {
+		return false
+	}
+	return label(info, labelFlavor) == rel.Flavor && isorelease.IsMainBuild(label(info, labelVersion))
 }
 
 // ukiImage reports whether info looks like a Trusted Boot image: a

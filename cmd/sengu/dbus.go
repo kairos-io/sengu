@@ -505,6 +505,9 @@ func statusDict(s Status) map[string]dbus.Variant {
 		"backup_detail": dbus.MakeVariant(s.BackupDetail),
 		"staged":        dbus.MakeVariant(s.Staged),
 		"staged_auto":   dbus.MakeVariant(s.StagedAuto),
+		"channel":       dbus.MakeVariant(s.Channel),
+		"return_to":     dbus.MakeVariant(s.ReturnTo),
+		"main_missing":  dbus.MakeVariant(s.MainMissing),
 	}
 }
 

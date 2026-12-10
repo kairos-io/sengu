@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,8 @@ func channelFiles(t *testing.T) {
 	t.Helper()
 	old := channelOEM
 	channelOEM = filepath.Join(t.TempDir(), "oem", "97_sengu_channel.yaml")
-	t.Cleanup(func() { channelOEM = old })
+	channelLog.SetOutput(io.Discard)
+	t.Cleanup(func() { channelOEM = old; channelLog.SetOutput(os.Stderr) })
 }
 
 func writeChannelFile(t *testing.T, body string) {
@@ -167,7 +169,8 @@ func TestSetChannelRunsCheck(t *testing.T) {
 	if d.Channel() != ChannelMain || loadChannel() != ChannelMain {
 		t.Fatalf("channel %q, file %q", d.Channel(), loadChannel())
 	}
-	if st := d.Status(); st.State != StateUpdateAvailable || st.Latest != "v0.0.6" {
+	// The fake registry has no sway-main: no development build yet.
+	if st := d.Status(); st.State != StateUpToDate || st.Latest != "" || !st.MainMissing || st.Channel != "main" {
 		t.Fatalf("status after the check %+v", st)
 	}
 	if n := settled(); n != 1 {
