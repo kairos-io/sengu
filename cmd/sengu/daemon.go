@@ -192,7 +192,8 @@ type Daemon struct {
 
 	mu         sync.Mutex
 	state      State
-	pending    string // the marker's word while state is reboot-pending
+	channel    Channel // the update channel, from channelOEM (channel.go)
+	pending    string  // the marker's word while state is reboot-pending
 	latest     string
 	detail     string
 	job        *job
@@ -257,6 +258,7 @@ func NewDaemon(b Backend) *Daemon {
 		d.ext = e
 	}
 	rel, err := LoadRelease(releaseFile())
+	d.channel = loadChannel()
 	if err != nil {
 		d.state, d.detail = StateUnmanaged, err.Error()
 		return d
@@ -744,7 +746,10 @@ func writeRebootMarker(word, source string) error {
 	return writeRunFile(rebootMarker(), word+" "+source+"\n")
 }
 
-func writeRunFile(path, content string) error {
+func writeRunFile(path, content string) error { return writeFileAs(path, content, 0o644) }
+
+// writeFileAs is writeRunFile with the file's mode.
+func writeFileAs(path, content string, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -757,7 +762,7 @@ func writeRunFile(path, content string) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return err
 	}

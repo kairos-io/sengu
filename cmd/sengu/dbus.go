@@ -176,6 +176,8 @@ const busIntrospection = introspect.IntrospectDeclarationString + `<node>
     <method name="SetAutoUpdate"><arg name="on" type="b" direction="in"/></method>
     <method name="BootMenuStatus"><arg name="status" type="a{sv}" direction="out"/></method>
     <method name="SetBootMenu"><arg name="show" type="b" direction="in"/></method>
+    <method name="ChannelStatus"><arg name="status" type="a{sv}" direction="out"/></method>
+    <method name="SetChannel"><arg name="channel" type="s" direction="in"/></method>
     <method name="RunAutoUpdate">
       <arg name="result" type="s" direction="out"/>
       <arg name="version" type="s" direction="out"/>
@@ -310,8 +312,8 @@ func busError(err error) *dbus.Error {
 		errors.Is(err, ErrKeyUnchanged), errors.Is(err, errFirewallNotThisBoot),
 		errors.Is(err, errFirewallBroken), errors.Is(err, errFirewallNotBroken),
 		errors.Is(err, errShareRefused), errors.Is(err, errFirmwareWriting),
-		errors.Is(err, errPrinterInput),
-		errors.As(err, new(blockedError)):
+		errors.Is(err, errPrinterInput), errors.Is(err, errBadChannel),
+		errors.As(err, new(blockedError)), errors.As(err, new(channelRefused)):
 		name = "Refused"
 	default:
 		name = "Failed"

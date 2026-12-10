@@ -48,6 +48,10 @@ Commands:
                     automatic updates: a new release installs in the
                     background and starts at the next restart; see
                     "sengu update auto help"
+  update channel [releases|main]
+                    the update channel: published releases (the default)
+                    or development builds of the main branch; with no
+                    argument, print it; see "sengu update channel help"
   switch FLAVOR     install another desktop (sway, i3, cosmic, niri)
       --yes              do not ask for confirmation
       --reboot           reboot when the switch finishes, without asking
@@ -155,6 +159,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "upgrade", "update":
 		if len(args) > 0 && args[0] == "auto" {
 			return cmdAuto(args[1:], stdout, stderr)
+		}
+		if len(args) > 0 && args[0] == "channel" {
+			return cmdChannel(args[1:], stdout, stderr)
 		}
 		for _, a := range args {
 			if a == "--auto" || a == "-auto" {
