@@ -1015,3 +1015,33 @@ func TestAutoRefusalOnMain(t *testing.T) {
 		t.Errorf("over a release: %v", err)
 	}
 }
+
+// A passive boot holds the version it left unless the hold file already
+// blocks it: a hold of the other kind, or an older one, is replaced.
+func TestPassiveBootReplacesAHoldThatDoesNotCoverIt(t *testing.T) {
+	for _, c := range []struct {
+		name, running, left, held, want string
+		ch                              Channel
+	}{
+		{"a tag held, a main build left", "v0.4.0", stamp8, "v0.4.0", stamp8, ChannelMain},
+		{"an older tag held", "v0.4.0", "v0.5.0", "v0.3.0", "v0.5.0", ChannelReleases},
+		{"an older stamp held", stamp5, stamp8, stamp7, stamp8, ChannelMain},
+		{"a newer stamp held already covers it", stamp5, stamp8, stamp9, stamp9, ChannelMain},
+		{"a newer tag held already covers it", "v0.3.0", "v0.4.0", "v0.5.0", "v0.5.0", ChannelReleases},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := &fakeBackend{}
+			d, _, _ := autoMainDaemon(t, c.running, c.ch, "", b)
+			recordHistory(historyEntry{Kind: "install", Version: c.running, Result: "installed"})
+			recordHistory(historyEntry{Kind: "install", Version: c.left, Result: "installed"})
+			holdVersion(c.held)
+			touch(t, autoPassiveMarker)
+			if o := d.AutoUpdate(context.Background()); o.Result != autoSkipped || len(b.calls()) != 0 {
+				t.Fatalf("outcome %+v", o)
+			}
+			if h := heldVersion(); h != c.want {
+				t.Fatalf("held %q, want %q", h, c.want)
+			}
+		})
+	}
+}

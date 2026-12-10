@@ -329,9 +329,11 @@ func (d *Daemon) autoDecide(ctx context.Context) autoOutcome {
 		// A fallback leaves no rollback entry: hold the version it fell
 		// back from, as RebootPrevious does for a rollback. That is the
 		// newest install of the history, of either kind (a release or a
-		// main build), when it is not the version running now.
-		if _, err := os.Stat(autoPassiveMarker); err == nil && heldVersion() == "" {
-			if v := lastInstalled(); v != "" && v != d.rel.Version {
+		// main build), when it is not the version running now. A hold
+		// that already blocks it stays; one of the other kind, or an
+		// older one, would not stop the run, so it is replaced.
+		if _, err := os.Stat(autoPassiveMarker); err == nil {
+			if v := lastInstalled(); v != "" && v != d.rel.Version && !holdBlocks(heldVersion(), v) {
 				holdVersion(v)
 			}
 		}
