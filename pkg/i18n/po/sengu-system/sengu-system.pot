@@ -4862,6 +4862,51 @@ msgstr ""
 msgid "Remember the password in your keyring"
 msgstr ""
 
+#: cmd/sengu-system/shortcuts.go
+msgid "Use at least one of Super, Ctrl or Alt."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "This key cannot be used."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Used by the desktop."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Give the shortcut a name."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The name is too long."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Type a command."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The command is too long."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The name and command must be one line."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "You have the most shortcuts allowed (50)."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Saved, but the desktop did not reload the shortcuts. Log out and in, or reload the desktop."
+msgstr ""
+
+#: cmd/sengu-system/shortcuts.go
+#, go-format
+msgid "Used by your shortcut %s."
+msgstr ""
+
 #: cmd/sengu-system/sysinfo.go
 msgid "COSMIC Settings"
 msgstr ""

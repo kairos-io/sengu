@@ -4873,6 +4873,51 @@ msgstr "Montarlo al iniciar la sesión"
 msgid "Remember the password in your keyring"
 msgstr "Recordar la contraseña en su depósito de claves"
 
+#: cmd/sengu-system/shortcuts.go
+msgid "Use at least one of Super, Ctrl or Alt."
+msgstr "Usa al menos una de Super, Ctrl o Alt."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "This key cannot be used."
+msgstr "Esta tecla no se puede usar."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Used by the desktop."
+msgstr "Ya la usa el escritorio."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Give the shortcut a name."
+msgstr "Ponle un nombre al atajo."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The name is too long."
+msgstr "El nombre es demasiado largo."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Type a command."
+msgstr "Escribe un comando."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The command is too long."
+msgstr "El comando es demasiado largo."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "The name and command must be one line."
+msgstr "El nombre y el comando deben ser una sola línea."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "You have the most shortcuts allowed (50)."
+msgstr "Ya tienes el máximo de atajos permitidos (50)."
+
+#: cmd/sengu-system/shortcuts.go
+msgid "Saved, but the desktop did not reload the shortcuts. Log out and in, or reload the desktop."
+msgstr "Guardado, pero el escritorio no recargó los atajos. Cierra la sesión y vuelve a entrar, o recarga el escritorio."
+
+#: cmd/sengu-system/shortcuts.go
+#, go-format
+msgid "Used by your shortcut %s."
+msgstr "Ya la usa tu atajo %s."
+
 #: cmd/sengu-system/sysinfo.go
 msgid "COSMIC Settings"
 msgstr "Configuración de COSMIC"
