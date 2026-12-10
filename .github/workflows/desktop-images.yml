@@ -140,8 +140,11 @@ on:
         default: "sway cosmic niri i3"
         type: string
 
-# A newer push to a pull request cancels the older run. On main a run waits
-# for the one before it, so a cache write is never cut off half way.
+# A newer push to a pull request cancels the older run. On main a running
+# run is never cancelled, so a cache write is never cut off half way. Main
+# runs do not queue, though: GitHub keeps one pending run per group, and a
+# newer push cancels the one pending. So <flavor>-main moves at most once
+# per long build, to the newest push, and its run numbers skip.
 concurrency:
   group: desktop-images-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

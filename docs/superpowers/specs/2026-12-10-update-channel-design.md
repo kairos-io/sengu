@@ -70,8 +70,11 @@ Releases, they are offered the latest release at once.
 - On a push to main, CI (`.github/workflows/desktop-images.yml`, job
   `image`) builds every desktop and the server on the full line and runs
   their image checks. Today it pushes only the build cache. A flavor whose
-  prebuilt LLVM or COSMIC image is missing is skipped, not built. Main
-  runs queue, they do not cancel each other.
+  prebuilt LLVM or COSMIC image is missing is skipped, not built. A
+  running main run is never cancelled, but main runs do not queue: GitHub
+  keeps one pending run per concurrency group, and a newer push cancels
+  the pending one. So `<flavor>-main` moves at most once per long build,
+  to the newest push, and run numbers skip.
 - `VERSION` reaches kairos-init too (`--version` in the Dockerfile's
   `kairos` stage), which has only ever seen `v0.0.0` or a semver tag. The
   plan's first task is a spike: build and upgrade one image with a stamp.
@@ -108,7 +111,9 @@ Releases, they are offered the latest release at once.
   committer time can go backwards on main, because a commit made earlier
   can be pushed later.)*
   - `<run>` is the Desktop Images workflow's `github.run_number`. It grows
-    by one on every run, and main's runs queue in push order.
+    by one on every run, in push order. Not every run publishes (a
+    pending run is cancelled by a newer push), so published stamps skip
+    numbers; they still only grow.
   - The date is the run's date, in UTC, for people to read.
   - The SHA is `github.sha` (the head of the push), first 7 characters.
 - Order: compare `<run>` as a number. It is the only order key; the date
