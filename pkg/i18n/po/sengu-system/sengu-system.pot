@@ -827,6 +827,10 @@ msgid "no Bluetooth adapter"
 msgstr ""
 
 #: cmd/sengu-system/bus.go
+msgid "A newer development build was published. Check again."
+msgstr ""
+
+#: cmd/sengu-system/bus.go
 msgid "Only members of the admin group can do this."
 msgstr ""
 

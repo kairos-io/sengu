@@ -288,6 +288,11 @@ func (j *installJob) Step(st Status) JobEnd {
 		}
 		return JobEnd{Done: true, OK: true, Message: i18n.T("The update is installed and starts on the next boot.")}
 	case StateError:
+		if st.Detail == mainMovedText {
+			// The -main image was replaced after the review: the
+			// daemon checks again, and the new build is offered.
+			return JobEnd{Done: true, Message: daemonText(st.Detail)}
+		}
 		return JobEnd{Done: true, Message: i18n.Tf("The update failed: %s. Nothing changed on the running system; you can retry safely.", st.Detail)}
 	}
 	return JobEnd{}

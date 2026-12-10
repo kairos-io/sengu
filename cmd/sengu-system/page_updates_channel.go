@@ -56,6 +56,9 @@ func (p *updatesPage) updateChannelClicks(gtx layout.Context) {
 
 // askMain confirms Main; the daemon asks for the password (polkit).
 func (p *updatesPage) askMain() {
+	p.u.mu.Lock()
+	p.chanNote = ""
+	p.u.mu.Unlock()
 	p.u.ask(i18n.T("Use development builds?"), i18n.T(mainQuestion),
 		choice{Label: i18n.T("Cancel"), Kind: guikit.ButtonSecondary},
 		choice{Label: i18n.T("Use development builds"), Kind: guikit.ButtonPrimary, Do: func() { p.setChannel(channelMain, nil) }})
@@ -68,12 +71,12 @@ func (p *updatesPage) askReleases() {
 	u := p.u
 	st, _, _ := u.status()
 	u.mu.Lock()
+	p.chanNote = ""
 	installedMain := u.devopts.ch.Info.InstalledMain || isorelease.IsMainBuild(st.Installed)
 	tag := st.ReturnTo
 	if tag == "" {
 		tag = newestTag(p.tags)
 	}
-	p.chanNote = ""
 	u.mu.Unlock()
 	switch {
 	case !installedMain:
@@ -140,6 +143,22 @@ func (p *updatesPage) setChannel(ch string, then func(Status)) {
 	})
 }
 
+// notes are the page's lines about the channel, under the headline:
+// channelNotes, and what the last channel change has to say. They show
+// whether the Channel section does or not: after a return to Releases
+// with Developer options off the section is gone, and the note must stay.
+func (p *updatesPage) notes(st Status) []string {
+	out := channelNotes(st)
+	p.u.mu.Lock()
+	note := p.chanNote
+	p.u.mu.Unlock()
+	// A release found since replaces "no release" with its own offer.
+	if note != "" && st.ReturnTo == "" {
+		out = append(out, note)
+	}
+	return out
+}
+
 // installTagConfirmed installs a release the user already confirmed.
 func (p *updatesPage) installTagConfirmed(tag string) {
 	ref, err := releaseRef(p.u.sys.Release, p.u.sys.Release.Flavor, p.u.sys.Release.Line(), tag)
@@ -168,7 +187,7 @@ func (p *updatesPage) channelSection() layout.Widget {
 	u := p.u
 	ch, enabled := p.channelNow()
 	u.mu.Lock()
-	working, note := p.chanWorking, p.chanNote
+	working := p.chanWorking
 	u.mu.Unlock()
 	choices := []struct {
 		id         string
@@ -200,10 +219,6 @@ func (p *updatesPage) channelSection() layout.Widget {
 		if working != "" {
 			c.gap(10)
 			c.add(u.spinnerLine(working))
-		}
-		if note != "" {
-			c.gap(10)
-			c.add(u.notice(note))
 		}
 		if !u.sys.Admin {
 			c.gap(8)

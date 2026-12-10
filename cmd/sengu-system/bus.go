@@ -297,6 +297,20 @@ func wrapErr(err error) error {
 	return err
 }
 
+// mainMovedText is the daemon's ErrMainMoved (cmd/sengu/daemon.go), word for
+// word: Apply's error, and the status detail, when the -main image was
+// replaced after the user reviewed it.
+const mainMovedText = "A newer development build was published. Check again."
+
+// daemonText is a sentence of the daemon's in the user's language, when it
+// is one the window knows; the daemon's sentences are English.
+func daemonText(s string) string {
+	if s == mainMovedText {
+		return i18n.T("A newer development build was published. Check again.")
+	}
+	return s
+}
+
 // Describe is the sentence a page shows for a daemon error.
 func Describe(err error) string {
 	switch errName(err) {
@@ -310,7 +324,7 @@ func Describe(err error) string {
 		return i18n.T("The update service was stopping; try again.")
 	case "Refused":
 		// The daemon's own sentence says what may not be done.
-		return err.Error()
+		return daemonText(err.Error())
 	}
 	var dbe dbus.Error
 	if errors.As(err, &dbe) && strings.HasPrefix(dbe.Name, "org.freedesktop.DBus.Error.") {
@@ -319,7 +333,7 @@ func Describe(err error) string {
 	if err == nil {
 		return ""
 	}
-	return err.Error()
+	return daemonText(err.Error())
 }
 
 // busDaemon is Daemon over the system bus: one connection for the life of

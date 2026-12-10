@@ -368,13 +368,13 @@ func (p *updatesPage) Body(gtx layout.Context) layout.Dimensions {
 		}
 		c.gap(6)
 		c.add(u.dim(sub))
-		for _, l := range channelNotes(st) {
+		for _, l := range p.notes(st) {
 			c.gap(12)
 			c.add(u.notice(l))
 		}
 		if st.State == StateError && st.Detail != "" {
 			c.gap(12)
-			c.add(u.errorBox(st.Detail))
+			c.add(u.errorBox(daemonText(st.Detail)))
 		}
 		if st.State == StateRebootPending && st.Detail != "" {
 			c.gap(12)

@@ -111,7 +111,9 @@ func (f *fakeDaemon) Inspect(ref string, adv bool) (InspectInfo, error) {
 }
 func (f *fakeDaemon) Apply(ref, digest string, adv bool) error {
 	f.rec("Apply " + ref + " " + digest + map[bool]string{true: " override", false: ""}[adv])
-	return nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.err["Apply"]
 }
 func (f *fakeDaemon) Cancel() error                    { f.rec("Cancel"); return nil }
 func (f *fakeDaemon) Reboot() error                    { f.rec("Reboot"); return nil }

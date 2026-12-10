@@ -267,11 +267,15 @@ func TestReturnWithNoRelease(t *testing.T) {
 	p.chanReleases.Click()
 	p.Update(gtxOf(1100, 720))
 	eventually(t, "SetChannel releases", func() bool { return contains(d.called(), "SetChannel releases") })
+	// Developer options is off: on Releases the Channel section is gone,
+	// and the note is among the lines the page draws under the headline.
 	eventually(t, "the note", func() bool {
-		u.mu.Lock()
-		defer u.mu.Unlock()
-		return p.chanNote == "No release is available to install right now."
+		st, _, _ := u.status()
+		return contains(p.notes(st), "No release is available to install right now.")
 	})
+	if p.channelShown() {
+		t.Fatal("the Channel section shows on Releases with Developer options off")
+	}
 	if q := u.question(); q != nil {
 		t.Fatalf("a question %q", q.title)
 	}
@@ -353,4 +357,31 @@ func TestMainStatusLine(t *testing.T) {
 		t.Fatalf("calls %q, want Inspect %s", d.called(), u.sys.Release.MainImage())
 	}
 	drawsAt(t, u)
+}
+
+// The daemon's ErrMainMoved, from Apply or as the failed job's detail, is
+// shown in the user's language (its source text here).
+func TestMainMovedIsTranslated(t *testing.T) {
+	moved := "A newer development build was published. Check again."
+	u, d := channelUI(t, Status{State: StateUpdateAvailable, Installed: testOldStamp, Latest: testStamp, Channel: "main"},
+		ChannelInfo{Channel: "main", Available: true, InstalledMain: true})
+	d.mu.Lock()
+	d.err = map[string]error{"Apply": &DaemonError{Name: "Failed", Msg: moved}}
+	d.mu.Unlock()
+	p := openUpdates(t, u)
+	p.install.Click()
+	p.Update(gtxOf(1100, 720))
+	u.pick(waitQuestion(t, u, "Install Sengu "+testStamp), 1)
+	q := waitQuestion(t, u, "The update did not start")
+	if q.body != moved {
+		t.Fatalf("body %q, want %q", q.body, moved)
+	}
+	if got := daemonText(moved); got != moved {
+		t.Fatalf("daemonText %q", got)
+	}
+	var j installJob
+	j.Step(Status{State: StateApplying})
+	if end := j.Step(Status{State: StateError, Detail: moved}); !end.Done || end.OK || end.Message != moved {
+		t.Fatalf("job end %+v", end)
+	}
 }
