@@ -21,10 +21,12 @@ cd "$(dirname "$0")/.."
 #   LIBDAEMON: a 2012 tarball with no repository tags; its SHA256 is pinned.
 #   GHOSTSCRIPT: the release tags spell the version without dots (gs10080),
 #     and the tarball is checked against a pinned SHA256.
+#   KAIROS: not a pin; kairos-init's --version, VERSION or the Makefile's
+#     v0.0.0-main.<run> for a main build stamp.
 unmanaged="HADRON FREETYPE LIBGPGERROR LIBASSUAN GPGME LIBGCRYPT LIBKSBA NPTH
 SQLITE NTBTLS GNUPG ZIG DEJAVU LIBDBUSMENU STARTUP_NOTIFICATION ATK LIBEV LIBNL
 WPA HOSTAPD WIRELESS_REGDB GPERF NCURSES GETTEXT SBC GMP MPFR LINUX_FIRMWARE SOF_BIN
-INTEL_UCODE UNICODE_EMOJI SLANG NEWT LIBDAEMON GHOSTSCRIPT"
+INTEL_UCODE UNICODE_EMOJI SLANG NEWT LIBDAEMON GHOSTSCRIPT KAIROS"
 # Images updated by hand (the _IMAGE suffix dropped):
 #   BASE: Hadron's image, moved with HADRON (Dockerfile), or the local i3
 #     image the agent overlays (Dockerfile.agent).
