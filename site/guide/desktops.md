@@ -164,6 +164,22 @@ On COSMIC, the Sengu quick settings are at the right of the top panel. They hold
 
 To see all the keys of your desktop, open the Sengu menu and choose **Keyboard shortcuts**. On Sway, i3 and niri, you can also press [[Super+F1]].
 
+Sengu System's **Keyboard shortcuts** page also lists them, with a search field. In a terminal, type `sengu system shortcuts`.
+
+## Your own keyboard shortcuts
+
+On Sway, i3 and niri, you can add keys of your own that run a command, for example [[Super+Shift+T]] to open a terminal in a folder.
+
+1. Open Sengu System and choose **Keyboard shortcuts**.
+2. Click **Add shortcut…**.
+3. Type a name and the command, for example `flatpak run org.gnome.Nautilus`. The command runs as it would in a terminal.
+4. Click the **Keys** box and press the keys. Use at least one of [[Super]], [[Ctrl]] or [[Alt]].
+5. Click **Save**. The shortcut works at once.
+
+A key that the desktop or another of your shortcuts already uses is refused, and the page says what uses it. You cannot change or turn off the desktop's own keys here. Each user has their own shortcuts. To change or remove one, use **Change…** or **⋯** on its row.
+
+On COSMIC, the page lists the keys and has a button that opens COSMIC Settings, where you add your own shortcuts.
+
 ## The update icon
 
 A Sengu icon in the panel tells you when a new release is ready. Its menu shows the state of the updates and opens Sengu System. The icon is not on the live desktop. See [Updates](updates.md).

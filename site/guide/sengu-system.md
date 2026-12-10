@@ -22,6 +22,7 @@ Each page shows its items as rows, with their buttons at the right. When a row h
 | [Updates](updates.md) | Install a new release, automatic updates, firmware updates, and the previous system. |
 | [Desktop & image](desktop-and-image.md) | Change to another desktop or image. |
 | [Look & feel](look-and-feel.md) | The dock, the panel and the window effects. Only on COSMIC. |
+| [Keyboard shortcuts](desktops.md#your-own-keyboard-shortcuts) | All the keys of the desktop, and keys of your own that run a command. |
 | [Extensions](extensions.md) | Add programs to the system. |
 | [Backup](backup.md) | Back up the computer, and restore it. |
 | [Security](security.md) | The disk encryption and the recovery key. |
