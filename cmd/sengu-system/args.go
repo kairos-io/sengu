@@ -14,6 +14,7 @@ const (
 	PageUpdates    Page = "updates"
 	PageDesktop    Page = "desktop"
 	PageLook       Page = "look"
+	PageShortcuts  Page = "shortcuts"
 	PageExtensions Page = "extensions"
 	PageBackup     Page = "backup"
 	PageSecurity   Page = "security"
@@ -28,7 +29,7 @@ const (
 
 // Pages is the sidebar, in order. Look & feel is listed only on COSMIC
 // (UI.navPages).
-var Pages = []Page{PageApps, PageUpdates, PageDesktop, PageLook, PageExtensions, PageBackup, PageSecurity, PageNetwork, PageBluetooth, PagePrinters, PageUsers, PageDisks, PageCompat, PageAbout}
+var Pages = []Page{PageApps, PageUpdates, PageDesktop, PageLook, PageShortcuts, PageExtensions, PageBackup, PageSecurity, PageNetwork, PageBluetooth, PagePrinters, PageUsers, PageDisks, PageCompat, PageAbout}
 
 // Title is the page's name in the sidebar and its heading.
 func (p Page) Title() string {
@@ -41,6 +42,8 @@ func (p Page) Title() string {
 		return i18n.T("Desktop & image")
 	case PageLook:
 		return i18n.T("Look & feel")
+	case PageShortcuts:
+		return i18n.T("Keyboard shortcuts")
 	case PageExtensions:
 		return i18n.T("Extensions")
 	case PageBackup:
@@ -75,7 +78,7 @@ func (p Page) index() int {
 	return 0
 }
 
-const usage = "usage: sengu-system [apps [browse | installed | updates | details APP_ID] | updates | desktop | look | extensions | backup | security | network | bluetooth | printers | users | disks | compatibility | about]"
+const usage = "usage: sengu-system [apps [browse | installed | updates | details APP_ID] | updates | desktop | look | shortcuts | extensions | backup | security | network | bluetooth | printers | users | disks | compatibility | about]"
 
 // detailsTab is the tab string `apps details ID` gives: "details:ID".
 const detailsTab = "details:"

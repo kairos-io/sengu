@@ -167,7 +167,7 @@ const narrowWidth = 760
 
 // pageIcons is each page's icon in the navigation.
 var pageIcons = map[Page]guikit.IconName{
-	PageApps: guikit.IconApps, PageUpdates: guikit.IconUpdates, PageDesktop: guikit.IconDesktop, PageLook: guikit.IconDesktop,
+	PageApps: guikit.IconApps, PageUpdates: guikit.IconUpdates, PageDesktop: guikit.IconDesktop, PageLook: guikit.IconDesktop, PageShortcuts: guikit.IconDesktop,
 	PageExtensions: guikit.IconExtensions, PageBackup: guikit.IconBackup, PageSecurity: guikit.IconSecurity,
 	PageNetwork: guikit.IconNetwork, PageBluetooth: guikit.IconBluetooth, PagePrinters: guikit.IconPrinters,
 	PageUsers: guikit.IconUsers, PageDisks: guikit.IconDisks, PageCompat: guikit.IconCompat, PageAbout: guikit.IconAbout,
@@ -388,6 +388,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	}
 	guikit.WindowKeys(gtx, &u.scale, func() {
 		switch {
+		case dlg != nil && dlg.esc != nil && dlg.esc():
 		case dlg != nil && dlg.cancel >= 0:
 			u.pick(dlg, dlg.cancel)
 		case u.navOpen:

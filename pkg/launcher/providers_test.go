@@ -117,7 +117,7 @@ func TestSettingsLive(t *testing.T) {
 			t.Errorf("live keeps %s", p)
 		}
 	}
-	for _, p := range []string{"network", "bluetooth", "printers", "disks", "about"} {
+	for _, p := range []string{"network", "bluetooth", "printers", "disks", "shortcuts", "about"} {
 		if _, ok := live["setting:"+p]; !ok {
 			t.Errorf("live lacks %s", p)
 		}

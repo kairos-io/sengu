@@ -195,6 +195,11 @@ msgid "Look & feel"
 msgstr ""
 
 #: cmd/sengu-system/args.go
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Keyboard shortcuts"
+msgstr ""
+
+#: cmd/sengu-system/args.go
 #: cmd/sengu-system/page_extensions.go
 msgid "Extensions"
 msgstr ""
@@ -293,6 +298,7 @@ msgstr ""
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
 #: cmd/sengu-system/page_security.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_updates.go
 #: cmd/sengu-system/page_updates_channel.go
 #: cmd/sengu-system/page_users.go
@@ -956,6 +962,7 @@ msgstr ""
 
 #: cmd/sengu-system/firewall.go
 #: cmd/sengu-system/model.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/remote.go
 #: cmd/sengu-system/shares.go
 msgid "Loading…"
@@ -1059,6 +1066,7 @@ msgstr ""
 #: cmd/sengu-system/page_extensions.go
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
+#: cmd/sengu-system/page_shortcuts.go
 msgid "Remove"
 msgstr ""
 
@@ -1543,6 +1551,7 @@ msgstr ""
 #: cmd/sengu-system/page_extensions.go
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_users.go
 #, go-format
 msgid "Remove %s?"
@@ -3590,6 +3599,7 @@ msgid "Style"
 msgstr ""
 
 #: cmd/sengu-system/page_look.go
+#: cmd/sengu-system/page_shortcuts.go
 msgid "Change…"
 msgstr ""
 
@@ -3711,6 +3721,7 @@ msgid "Leave it empty to look it up for the network the modem is on."
 msgstr ""
 
 #: cmd/sengu-system/page_network.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/remote.go
 msgid "Save"
 msgstr ""
@@ -3787,6 +3798,7 @@ msgid "The path of a .conf file, for example ~/Downloads/work.conf."
 msgstr ""
 
 #: cmd/sengu-system/page_network.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_users.go
 msgid "Name"
 msgstr ""
@@ -4247,6 +4259,125 @@ msgstr ""
 
 #: cmd/sengu-system/page_security.go
 msgid "Only an administrator can create a recovery key or seal the disk to the TPM again."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Used by the desktop: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not read the list of shortcuts: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not open COSMIC Settings: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "%s will no longer run the command."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not save your shortcuts: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Saved. The desktop did not reload its config: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Saved, but the desktop's file could not be written: %s"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add a shortcut"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Change the shortcut"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "The keys run the command, as a terminal would run it."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "For example: Open the file manager."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Command"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Run with sh -c. For example: flatpak run org.gnome.Nautilus"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Click the box, then press the keys. Esc stops."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Keys"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Click here to set the keys"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Press the keys…"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "The keys of this desktop, and keys of your own that run a command."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "This edition has no desktop."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Your shortcuts"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "COSMIC Settings keeps your own shortcuts"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add, change and turn off keys under Keyboard, then Keyboard shortcuts."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Open COSMIC Settings"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Search the shortcuts"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "No shortcut matches."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add shortcut…"
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "You have no shortcuts of your own yet. Add one to run a command with a key."
+msgstr ""
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Saving…"
 msgstr ""
 
 #: cmd/sengu-system/page_updates.go

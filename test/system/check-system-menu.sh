@@ -15,7 +15,7 @@
 #      and "System" is not listed;
 #   3. the wiring: the Dockerfile builds and copies it for every variant,
 #      the agent removes it, sway, i3 and niri float it, the desktop file,
-#      the page names (look among them).
+#      the page names (look and shortcuts among them).
 set -u
 
 repo="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -129,8 +129,13 @@ expect "niri floats it" "$(grep -c 'match app-id="^sengu-system\$"' /src/rootfs/
 # The page names `sengu system PAGE` takes: Look & feel (COSMIC only)
 # is "look", listed after Desktop & image, and in sengu's help.
 expect "Sengu System has a look page" "$(grep -c '^	PageLook  *Page = "look"$' /src/cmd/sengu-system/args.go)" 1
-expect "the look page follows desktop" "$(grep -c 'PageDesktop, PageLook, PageExtensions' /src/cmd/sengu-system/args.go)" 1
+expect "the look page follows desktop" "$(grep -c 'PageDesktop, PageLook, PageShortcuts, PageExtensions' /src/cmd/sengu-system/args.go)" 1
 expect "sengu's help names the look page" "$(grep -c 'pages: apps, updates, desktop, look,' /src/cmd/sengu/main.go)" 1
+# Keyboard shortcuts is "shortcuts", after Look & feel, in sengu's help
+# and in the Sengu Launcher's list of pages.
+expect "Sengu System has a shortcuts page" "$(grep -c '^	PageShortcuts  *Page = "shortcuts"$' /src/cmd/sengu-system/args.go)" 1
+expect "sengu's help names the shortcuts page" "$(grep -c '^ *shortcuts, extensions, backup' /src/cmd/sengu/main.go)" 1
+expect "the launcher lists the shortcuts page" "$(grep -c '{"shortcuts", i18n.Mark("Keyboard shortcuts")' /src/pkg/launcher/settings.go)" 1
 expect "the launchers list it" "$(grep -c '^Exec=sengu-system$' /src/rootfs/common/usr/share/applications/sengu-system.desktop)" 1
 expect "the polkit file declares the backup action" "$(grep -c '<action id="io.kairos.sengu-update.backup">' /src/rootfs/common/usr/share/polkit-1/actions/io.kairos.sengu-update.policy)" 1
 for a in users restore firewall; do

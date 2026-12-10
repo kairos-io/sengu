@@ -261,7 +261,7 @@ var settingIcons = map[string]guikit.IconName{
 	"users": guikit.IconUsers, "disks": guikit.IconDisks, "backup": guikit.IconBackup,
 	"updates": guikit.IconUpdates, "look": guikit.IconDesktop, "apps": guikit.IconApps,
 	"security": guikit.IconSecurity, "extensions": guikit.IconExtensions, "compatibility": guikit.IconCompat,
-	"desktop": guikit.IconDesktop, "about": guikit.IconAbout,
+	"desktop": guikit.IconDesktop, "shortcuts": guikit.IconDesktop, "about": guikit.IconAbout,
 }
 
 var actionLooks = map[string]tileLook{

@@ -34,6 +34,9 @@ type dialog struct {
 	focused bool
 	// key is the state of a key dialog (keydialog.go), nil for others.
 	key *keyCheck
+	// esc, when set, is asked first on Esc; true means the form took it
+	// (the Keys box stops listening) and the dialog stays.
+	esc func() bool
 }
 
 // ask shows a question over the window. The first choice is the one Esc

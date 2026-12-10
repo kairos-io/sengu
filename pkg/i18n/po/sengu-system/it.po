@@ -197,6 +197,11 @@ msgid "Look & feel"
 msgstr "Aspetto e animazioni"
 
 #: cmd/sengu-system/args.go
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Keyboard shortcuts"
+msgstr "Scorciatoie da tastiera"
+
+#: cmd/sengu-system/args.go
 #: cmd/sengu-system/page_extensions.go
 msgid "Extensions"
 msgstr "Estensioni"
@@ -295,6 +300,7 @@ msgstr "La VPN lo richiede per connettersi."
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
 #: cmd/sengu-system/page_security.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_updates.go
 #: cmd/sengu-system/page_updates_channel.go
 #: cmd/sengu-system/page_users.go
@@ -962,6 +968,7 @@ msgstr "Disattivo nel sistema live. Sarà attivo dopo l'installazione."
 
 #: cmd/sengu-system/firewall.go
 #: cmd/sengu-system/model.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/remote.go
 #: cmd/sengu-system/shares.go
 msgid "Loading…"
@@ -1065,6 +1072,7 @@ msgstr "Non consentire più %s?"
 #: cmd/sengu-system/page_extensions.go
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
+#: cmd/sengu-system/page_shortcuts.go
 msgid "Remove"
 msgstr "Rimuovi"
 
@@ -1549,6 +1557,7 @@ msgstr "%s ora sblocca lo schermo e approva le richieste di sudo e di amministra
 #: cmd/sengu-system/page_extensions.go
 #: cmd/sengu-system/page_network.go
 #: cmd/sengu-system/page_printers.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_users.go
 #, go-format
 msgid "Remove %s?"
@@ -3601,6 +3610,7 @@ msgid "Style"
 msgstr "Stile"
 
 #: cmd/sengu-system/page_look.go
+#: cmd/sengu-system/page_shortcuts.go
 msgid "Change…"
 msgstr "Cambia…"
 
@@ -3722,6 +3732,7 @@ msgid "Leave it empty to look it up for the network the modem is on."
 msgstr "Lascialo vuoto per cercarlo per la rete a cui è collegato il modem."
 
 #: cmd/sengu-system/page_network.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/remote.go
 msgid "Save"
 msgstr "Salva"
@@ -3798,6 +3809,7 @@ msgid "The path of a .conf file, for example ~/Downloads/work.conf."
 msgstr "Il percorso di un file .conf, per esempio ~/Downloads/work.conf."
 
 #: cmd/sengu-system/page_network.go
+#: cmd/sengu-system/page_shortcuts.go
 #: cmd/sengu-system/page_users.go
 msgid "Name"
 msgstr "Nome"
@@ -4259,6 +4271,125 @@ msgstr "Una chiave di ripristino apre il disco quando la passphrase è persa o i
 #: cmd/sengu-system/page_security.go
 msgid "Only an administrator can create a recovery key or seal the disk to the TPM again."
 msgstr "Solo un amministratore può creare una chiave di ripristino o sigillare di nuovo il disco nel TPM."
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Used by the desktop: %s"
+msgstr "Già usata dal desktop: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not read the list of shortcuts: %s"
+msgstr "Impossibile leggere l'elenco delle scorciatoie: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not open COSMIC Settings: %s"
+msgstr "Impossibile aprire le Impostazioni di COSMIC: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "%s will no longer run the command."
+msgstr "%s non eseguirà più il comando."
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Could not save your shortcuts: %s"
+msgstr "Impossibile salvare le tue scorciatoie: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Saved. The desktop did not reload its config: %s"
+msgstr "Salvato. Il desktop non ha ricaricato la sua configurazione: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+#, go-format
+msgid "Saved, but the desktop's file could not be written: %s"
+msgstr "Salvato, ma non è stato possibile scrivere il file del desktop: %s"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add a shortcut"
+msgstr "Aggiungi una scorciatoia"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Change the shortcut"
+msgstr "Modifica la scorciatoia"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "The keys run the command, as a terminal would run it."
+msgstr "I tasti eseguono il comando, come lo eseguirebbe un terminale."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "For example: Open the file manager."
+msgstr "Per esempio: Apri il gestore di file."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Command"
+msgstr "Comando"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Run with sh -c. For example: flatpak run org.gnome.Nautilus"
+msgstr "Eseguito con sh -c. Per esempio: flatpak run org.gnome.Nautilus"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Click the box, then press the keys. Esc stops."
+msgstr "Fai clic sul riquadro, poi premi i tasti. Esc interrompe."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Keys"
+msgstr "Tasti"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Click here to set the keys"
+msgstr "Fai clic qui per impostare i tasti"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Press the keys…"
+msgstr "Premi i tasti…"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "The keys of this desktop, and keys of your own that run a command."
+msgstr "I tasti di questo desktop, e tasti tuoi che eseguono un comando."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "This edition has no desktop."
+msgstr "Questa edizione non ha un desktop."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Your shortcuts"
+msgstr "Le tue scorciatoie"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "COSMIC Settings keeps your own shortcuts"
+msgstr "Le tue scorciatoie sono nelle Impostazioni di COSMIC"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add, change and turn off keys under Keyboard, then Keyboard shortcuts."
+msgstr "Aggiungi, modifica e disattiva i tasti in Tastiera, poi Scorciatoie da tastiera."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Open COSMIC Settings"
+msgstr "Apri le Impostazioni di COSMIC"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Search the shortcuts"
+msgstr "Cerca tra le scorciatoie"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "No shortcut matches."
+msgstr "Nessuna scorciatoia corrisponde."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Add shortcut…"
+msgstr "Aggiungi scorciatoia…"
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "You have no shortcuts of your own yet. Add one to run a command with a key."
+msgstr "Non hai ancora scorciatoie tue. Aggiungine una per eseguire un comando con un tasto."
+
+#: cmd/sengu-system/page_shortcuts.go
+msgid "Saving…"
+msgstr "Salvataggio…"
 
 #: cmd/sengu-system/page_updates.go
 #, go-format

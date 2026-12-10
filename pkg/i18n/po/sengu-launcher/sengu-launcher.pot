@@ -128,6 +128,7 @@ msgid "Clipboard history"
 msgstr ""
 
 #: pkg/launcher/actions.go
+#: pkg/launcher/settings.go
 msgid "Keyboard shortcuts"
 msgstr ""
 

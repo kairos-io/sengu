@@ -130,6 +130,7 @@ msgid "Clipboard history"
 msgstr "Cronologia degli appunti"
 
 #: pkg/launcher/actions.go
+#: pkg/launcher/settings.go
 msgid "Keyboard shortcuts"
 msgstr "Scorciatoie da tastiera"
 

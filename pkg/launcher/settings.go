@@ -20,6 +20,7 @@ var settingsPages = []settingsPage{
 	{"look", i18n.Mark("Look & feel"), []string{"look", "theme", "dock", "effects", "dark"}, false, true},
 	{"apps", i18n.Mark("Apps"), []string{"apps", "flathub", "install"}, true, false},
 	{"security", i18n.Mark("Security"), []string{"encryption", "recovery key"}, true, false},
+	{"shortcuts", i18n.Mark("Keyboard shortcuts"), []string{"keyboard", "shortcut", "keys", "hotkey", "bindings"}, false, false},
 	{"extensions", i18n.Mark("Extensions"), []string{"extension", "sysext"}, true, false},
 	{"compatibility", i18n.Mark("Compatibility"), []string{"glibc", "appimage"}, true, false},
 	{"desktop", i18n.Mark("Desktop & image"), []string{"desktop", "image", "switch"}, true, false},

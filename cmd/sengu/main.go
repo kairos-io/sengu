@@ -94,8 +94,8 @@ Commands:
                     accessibility, shortcuts
   system [PAGE]     Sengu System, the window for all of the above;
                     or one of its pages: apps, updates, desktop, look,
-                    extensions, backup, security, network, bluetooth,
-                    printers, users, disks, compatibility, about
+                    shortcuts, extensions, backup, security, network,
+                    bluetooth, printers, users, disks, compatibility, about
   launcher [ACTION] Sengu Launcher, the app launcher; ACTION is toggle
                     (the default), show or hide
   switcher [ACTION] Sengu Switcher, the Alt+Tab window switcher; ACTION is
