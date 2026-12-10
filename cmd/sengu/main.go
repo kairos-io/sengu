@@ -37,7 +37,8 @@ const usage = `Usage: sengu [command] [flags]
 Commands:
   status            show the installed and the latest release (default)
   check             like status; exits 100 when an update is available
-  upgrade           install the latest release, then offer to reboot; also
+  upgrade           install the latest release (on the Main channel, the
+                    newest development build), then offer to reboot; also
                     "sengu update"
       --version vX.Y.Z   install this release instead of the latest
       --image REF        install any OCI image (advanced mode only); with
@@ -314,6 +315,7 @@ func mainStatus(name string, rel Release, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	fmt.Fprintf(stdout, "Latest:     %s is available.\n", stamp)
+	fmt.Fprintln(stdout, "            Run `sengu upgrade` to install it.")
 	if name == "check" {
 		return exitUpdate
 	}
@@ -673,6 +675,9 @@ func upgradeViaDaemon(rel Release, version, image string, yes, reboot bool, in *
 		return installFlow(c, rel, image, true, yes, reboot, in, stdout, stderr)
 	}
 	tag := version
+	if tag == "" && st.Channel == string(ChannelMain) {
+		return upgradeToMain(c, rel, yes, reboot, in, stdout, stderr)
+	}
 	if tag == "" {
 		newest, code := newestRelease(c, stderr)
 		if code != exitOK {
@@ -683,6 +688,11 @@ func upgradeViaDaemon(rel Release, version, image string, yes, reboot bool, in *
 			return exitOK
 		}
 		tag = newest
+		if isorelease.IsMainBuild(rel.Version) {
+			// On Releases a main build installed is offered the newest
+			// release as a return, not an update: say which it is.
+			fmt.Fprintf(stdout, "Sengu %s is a development build. Returning to releases: installing Sengu %s.\n", rel.Version, tag)
+		}
 	}
 	ref, err := ReleaseRef(rel, rel.Flavor, tag)
 	if err != nil {
@@ -690,6 +700,29 @@ func upgradeViaDaemon(rel Release, version, image string, yes, reboot bool, in *
 		return exitError
 	}
 	return installFlow(c, rel, ref.String(), false, yes, reboot, in, stdout, stderr)
+}
+
+// upgradeToMain is `sengu upgrade` on the Main channel: it checks, then
+// installs the <flavor>-main image through the daemon's trusted path when
+// its build is an update (a newer run, or any build over a release).
+func upgradeToMain(c daemonClient, rel Release, yes, reboot bool, in *bufio.Reader, stdout, stderr io.Writer) int {
+	if err := retryBusy(c.Check); err != nil {
+		return netFail(stderr, "could not check for updates: ", err)
+	}
+	st, err := c.Status()
+	if err != nil {
+		return daemonFail(stderr, "", err)
+	}
+	switch {
+	case st.MainMissing:
+		fmt.Fprintf(stdout, "No development build of Sengu is published yet for the %s flavor. Sengu %s stays installed.\n", rel.Flavor, rel.Version)
+		return exitOK
+	case !mainUpdate(st.Latest, rel.Version) && st.Pin == "":
+		fmt.Fprintf(stdout, "Sengu %s is up to date.\n", rel.Version)
+		return exitOK
+	}
+	fmt.Fprintf(stdout, "Installing the development build %s (Main channel).\n", st.Latest)
+	return installFlow(c, rel, rel.MainImage(), false, yes, reboot, in, stdout, stderr)
 }
 
 // newestRelease is the highest release tag the daemon lists.
@@ -874,6 +907,8 @@ func installFlow(c daemonClient, rel Release, ref string, advanced, yes, reboot 
 		fmt.Fprintf(stdout, "Graphics: %s\n", lineLabels[info.GPU])
 	}
 	switch {
+	case info.Trusted && isorelease.IsMainBuild(info.Version):
+		fmt.Fprintln(stdout, "Source:   a development build of main (trusted on the Main channel)")
 	case info.Trusted:
 		fmt.Fprintln(stdout, "Source:   a published Sengu release (trusted)")
 	case info.Sengu:
