@@ -46,6 +46,12 @@ func runTray(noIcon bool, stderr io.Writer) int {
 	if !noIcon {
 		go mountSavedShares(app.log)
 	}
+	// The desktop's file of the user's own keyboard shortcuts, written
+	// again when it is missing or stale (a change of desktop), without the
+	// keys the desktop now uses.
+	if !noIcon {
+		go syncShortcutsAtLogin(rel.Flavor, app.log)
+	}
 	// Firmware updates from fwupd: one notification per device and version,
 	// which opens Sengu System's Updates page, so only where it is.
 	if !noIcon && systemAppInstalled() {

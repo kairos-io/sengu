@@ -104,6 +104,11 @@ Commands:
 
 Started by the desktop session and by systemd, not by hand:
   wallpaper-follow  on COSMIC, switch the Sengu wallpaper with light and dark
+  shortcut run COMBO
+                    run your own keyboard shortcut COMBO (Sengu System's
+                     Keyboard shortcuts page); its keys call it
+  shortcut sync     write the desktop's file of your shortcuts again; the
+                     tray does it at login
   tray              the update icon in the panel, with notifications
       --no-icon          the same, without the icon
   notify            the same as tray --no-icon
@@ -212,6 +217,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return cmdLauncher(args, stderr)
 	case "switcher":
 		return cmdSwitcher(args, stderr)
+	case "shortcut":
+		return cmdShortcut(args, stderr)
 	case "daemon":
 		return cmdDaemon(args, stderr)
 	case "efi-boot-entry":
