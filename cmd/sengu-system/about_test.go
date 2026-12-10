@@ -45,8 +45,21 @@ func TestAboutOpensTheUserGuide(t *testing.T) {
 		t.Fatalf("started %q, want %q", *started, want)
 	}
 
-	// No release file: no release notes, the guide stays.
+	// A main build has no release page: the button opens its commit.
 	sys := testSystem(false)
+	sys.Release.Version = "main-152-20261210-3f01840"
+	p, started = aboutUI(t, sys)
+	if got, want := footerLabels(p), []string{"User guide", "What changed in this build"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("footer on a main build %q, want %q", got, want)
+	}
+	p.notes.Click()
+	p.Update(gtxOf(1100, 720))
+	if want := [][]string{{"xdg-open", "https://github.com/kairos-io/sengu/commit/3f01840"}}; !reflect.DeepEqual(*started, want) {
+		t.Fatalf("started on a main build %q, want %q", *started, want)
+	}
+
+	// No release file: no release notes, the guide stays.
+	sys = testSystem(false)
 	sys.Release.GitHubRepo, sys.Release.Version = "", ""
 	p, _ = aboutUI(t, sys)
 	if got, want := footerLabels(p), []string{"User guide"}; !reflect.DeepEqual(got, want) {

@@ -3936,6 +3936,14 @@ msgid "Software (graphics driver off)"
 msgstr ""
 
 #: cmd/sengu-system/page_other.go
+msgid "What changed in this build"
+msgstr ""
+
+#: cmd/sengu-system/page_other.go
+msgid "What's new in this release"
+msgstr ""
+
+#: cmd/sengu-system/page_other.go
 msgid "Developer options"
 msgstr ""
 
@@ -3949,10 +3957,6 @@ msgstr ""
 
 #: cmd/sengu-system/page_other.go
 msgid "User guide"
-msgstr ""
-
-#: cmd/sengu-system/page_other.go
-msgid "What's new in this release"
 msgstr ""
 
 #: cmd/sengu-system/page_other.go

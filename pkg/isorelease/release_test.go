@@ -91,6 +91,17 @@ func TestIsMainBuild(t *testing.T) {
 	}
 }
 
+func TestMainSHA(t *testing.T) {
+	if sha, ok := MainSHA("main-152-20261210-3f01840"); !ok || sha != "3f01840" {
+		t.Errorf("MainSHA = %q, %v; want 3f01840, true", sha, ok)
+	}
+	for _, v := range []string{"v0.1.0", "main-152-20261210-3F01840", "main-152-20261210-3f018401", ""} {
+		if sha, ok := MainSHA(v); ok || sha != "" {
+			t.Errorf("MainSHA(%q) = %q, %v; want no commit", v, sha, ok)
+		}
+	}
+}
+
 func TestMainRunAndNewer(t *testing.T) {
 	const (
 		ten  = "main-10-20261210-3f01840"

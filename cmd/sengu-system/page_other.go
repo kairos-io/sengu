@@ -108,7 +108,20 @@ func (p *aboutPage) notesURL() string {
 	if rel.GitHubRepo == "" || rel.Version == "" {
 		return ""
 	}
+	// A main build has no release page: its notes are its commit.
+	if sha, ok := isorelease.MainSHA(rel.Version); ok {
+		return "https://github.com/" + rel.GitHubRepo + "/commit/" + sha
+	}
 	return "https://github.com/" + rel.GitHubRepo + "/releases/tag/" + rel.Version
+}
+
+// notesLabel names the notes button: a release's notes, or a main build's
+// commit.
+func (p *aboutPage) notesLabel() string {
+	if isorelease.IsMainBuild(p.u.sys.Release.Version) {
+		return i18n.T("What changed in this build")
+	}
+	return i18n.T("What's new in this release")
 }
 
 // devView is the Developer options row now.
@@ -154,7 +167,7 @@ func (p *aboutPage) Update(gtx layout.Context) {
 func (p *aboutPage) Footer() (leading, trailing []guikit.Action) {
 	trailing = []guikit.Action{{Click: &p.guide, Kind: guikit.ButtonSecondary, Label: i18n.T("User guide")}}
 	if p.notesURL() != "" {
-		trailing = append(trailing, guikit.Action{Click: &p.notes, Kind: guikit.ButtonSecondary, Label: i18n.T("What's new in this release")})
+		trailing = append(trailing, guikit.Action{Click: &p.notes, Kind: guikit.ButtonSecondary, Label: p.notesLabel()})
 	}
 	return nil, trailing
 }

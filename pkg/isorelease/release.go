@@ -281,6 +281,15 @@ func MainRun(v string) (int, bool) {
 	return run, true
 }
 
+// MainSHA is the 7-hex commit of a main build's stamp.
+func MainSHA(v string) (string, bool) {
+	m := mainStamp.FindStringSubmatch(v)
+	if m == nil {
+		return "", false
+	}
+	return m[3], true
+}
+
 // MainNewer reports whether candidate is a later main build than current:
 // both must be main builds, and the candidate's run must be greater.
 func MainNewer(candidate, current string) bool {

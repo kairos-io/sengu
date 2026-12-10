@@ -3947,6 +3947,14 @@ msgid "Software (graphics driver off)"
 msgstr "Software (controlador gráfico desactivado)"
 
 #: cmd/sengu-system/page_other.go
+msgid "What changed in this build"
+msgstr "Qué ha cambiado en esta compilación"
+
+#: cmd/sengu-system/page_other.go
+msgid "What's new in this release"
+msgstr "Novedades de esta versión"
+
+#: cmd/sengu-system/page_other.go
 msgid "Developer options"
 msgstr "Opciones para desarrolladores"
 
@@ -3961,10 +3969,6 @@ msgstr "No se puede abrir la guía del usuario"
 #: cmd/sengu-system/page_other.go
 msgid "User guide"
 msgstr "Guía del usuario"
-
-#: cmd/sengu-system/page_other.go
-msgid "What's new in this release"
-msgstr "Novedades de esta versión"
 
 #: cmd/sengu-system/page_other.go
 msgid "Built on Hadron"
