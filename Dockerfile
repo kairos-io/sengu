@@ -7951,6 +7951,11 @@ ARG MODEL=generic
 COPY --from=build-wallpaper /out/ /
 ARG TRUSTED_BOOT=false
 ARG VERSION=v0.0.0
+# The version kairos-init writes to /etc/kairos-release. kairos-init parses it
+# as semver, so a main build's stamp (VERSION=main-<run>-<date>-<sha>) cannot be
+# it: the Makefile passes v0.0.0-main.<run> then. Everything Sengu writes
+# below (the splash, /etc/sengu/release, the labels) keeps VERSION.
+ARG KAIROS_VERSION=${VERSION}
 ARG FIPS=no-fips
 # The splash shows the release. kairos-init's dracut module copies every file in
 # /etc/kairos/branding/splash into the initramfs, so writing it here, before
@@ -7987,8 +7992,8 @@ RUN [ "${TRUSTED_BOOT}" = false ] || \
     rm -f /etc/kairos/90_sengu_extensions.yaml /system/oem/93_sengu_extensions.yaml
 RUN --mount=type=bind,from=kairos-init,src=/kairos-init,dst=/kairos-init \
     fips_flag=""; [ "$FIPS" = "fips" ] && fips_flag="--fips"; \
-    /kairos-init -l debug -s install -m "${MODEL}" -t "${TRUSTED_BOOT}" --version "${VERSION}" $fips_flag && \
-    /kairos-init -l debug -s init    -m "${MODEL}" -t "${TRUSTED_BOOT}" --version "${VERSION}" $fips_flag
+    /kairos-init -l debug -s install -m "${MODEL}" -t "${TRUSTED_BOOT}" --version "${KAIROS_VERSION}" $fips_flag && \
+    /kairos-init -l debug -s init    -m "${MODEL}" -t "${TRUSTED_BOOT}" --version "${KAIROS_VERSION}" $fips_flag
 # NetworkManager is the only network manager. kairos-init's "Enable services
 # for Hadron" step runs `systemctl enable systemd-networkd`, so this must come
 # after it: a disable in the edition stages was undone here. With both enabled,

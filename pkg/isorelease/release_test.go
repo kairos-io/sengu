@@ -1,6 +1,9 @@
 package isorelease
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // The tags release.yml pushes; Sengu System computes the same ones.
 func TestLineTag(t *testing.T) {
@@ -57,5 +60,77 @@ func TestIsTag(t *testing.T) {
 		if IsTag(s) != want {
 			t.Errorf("IsTag(%q) = %v", s, !want)
 		}
+	}
+}
+
+func TestMainStamp(t *testing.T) {
+	got := MainStamp(1234, time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC), "3f018407abc")
+	if want := "main-1234-20261210-3f01840"; got != want {
+		t.Errorf("MainStamp = %q, want %q", got, want)
+	}
+}
+
+func TestIsMainBuild(t *testing.T) {
+	for _, s := range []string{"main-1234-20261210-3f01840", "main-1-20260101-abcdef0"} {
+		if !IsMainBuild(s) {
+			t.Errorf("IsMainBuild(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []string{
+		"v0.1.0",
+		"main",
+		"main-01-20261210-3f01840",
+		"main-12-2026121-3f01840",
+		"main-12-20261210-3F01840",
+		"main-12-20261210-3f0184",
+		"",
+	} {
+		if IsMainBuild(s) {
+			t.Errorf("IsMainBuild(%q) = true, want false", s)
+		}
+	}
+}
+
+func TestMainRunAndNewer(t *testing.T) {
+	const (
+		ten  = "main-10-20261210-3f01840"
+		nine = "main-9-20261209-abcdef0"
+	)
+	if run, ok := MainRun(ten); !ok || run != 10 {
+		t.Errorf("MainRun(%q) = %d, %v; want 10, true", ten, run, ok)
+	}
+	if _, ok := MainRun("v0.1.0"); ok {
+		t.Error("MainRun(v0.1.0) parsed")
+	}
+	if !MainNewer(ten, nine) {
+		t.Errorf("MainNewer(%q, %q) = false", ten, nine)
+	}
+	if MainNewer(nine, ten) {
+		t.Errorf("MainNewer(%q, %q) = true", nine, ten)
+	}
+	if MainNewer(ten, "main-10-20261211-1234567") {
+		t.Error("an equal run is newer")
+	}
+	for _, c := range [][2]string{{ten, "v0.1.0"}, {"v9.0.0", nine}, {"v0.2.0", "v0.1.0"}} {
+		if MainNewer(c[0], c[1]) {
+			t.Errorf("MainNewer(%q, %q) = true with a release tag", c[0], c[1])
+		}
+	}
+	// The release ordering does not know stamps.
+	if IsTag(ten) {
+		t.Errorf("IsTag(%q) = true", ten)
+	}
+	if Newer(ten, "v0.1.0") {
+		t.Errorf("Newer(%q, v0.1.0) = true", ten)
+	}
+}
+
+func TestMainImage(t *testing.T) {
+	r := Release{ImageRepo: "ghcr.io/kairos-io/sengu", Flavor: "niri"}
+	if got, want := r.MainImage(), "ghcr.io/kairos-io/sengu:niri-main"; got != want {
+		t.Errorf("MainImage = %q, want %q", got, want)
+	}
+	if got := MainTag("sway"); got != "sway-main" {
+		t.Errorf("MainTag(sway) = %q", got)
 	}
 }

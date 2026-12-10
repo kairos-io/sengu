@@ -9,8 +9,10 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // DefaultFile is written by the Dockerfile's kairos stage. It is the one
@@ -240,4 +242,65 @@ func Newer(candidate, current string) bool {
 	default:
 		return c.pre > cur.pre
 	}
+}
+
+// MainTagSuffix ends the tag of the Main channel's image: CI pushes the
+// newest build of main for each flavor as <flavor>-main.
+const MainTagSuffix = "main"
+
+// mainStamp is the one parser of a main build's stamp:
+// main-<CI run>-<UTC date YYYYMMDD>-<7-hex commit>. The run has no leading
+// zero, so two stamps that differ only in zeros never exist.
+var mainStamp = regexp.MustCompile(`^main-([1-9][0-9]*)-([0-9]{8})-([0-9a-f]{7})$`)
+
+// MainStamp is the VERSION CI stamps on a build of main: the run number
+// orders the builds, the date and the commit are for people.
+func MainStamp(run int, date time.Time, sha string) string {
+	if len(sha) > 7 {
+		sha = sha[:7]
+	}
+	return fmt.Sprintf("main-%d-%s-%s", run, date.UTC().Format("20060102"), sha)
+}
+
+// IsMainBuild says whether v is the stamp of a main build. A main build is
+// never a release tag: IsTag and Newer do not parse it.
+func IsMainBuild(v string) bool {
+	return mainStamp.MatchString(v)
+}
+
+// MainRun is the CI run number of a main build's stamp.
+func MainRun(v string) (int, bool) {
+	m := mainStamp.FindStringSubmatch(v)
+	if m == nil {
+		return 0, false
+	}
+	run, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0, false
+	}
+	return run, true
+}
+
+// MainNewer reports whether candidate is a later main build than current:
+// both must be main builds, and the candidate's run must be greater.
+func MainNewer(candidate, current string) bool {
+	c, ok := MainRun(candidate)
+	if !ok {
+		return false
+	}
+	cur, ok := MainRun(current)
+	if !ok {
+		return false
+	}
+	return c > cur
+}
+
+// MainTag is the image tag of a flavor's newest main build.
+func MainTag(flavor string) string {
+	return flavor + "-" + MainTagSuffix
+}
+
+// MainImage is the OCI reference of this system's flavor on the Main channel.
+func (r Release) MainImage() string {
+	return r.ImageRepo + ":" + MainTag(r.Flavor)
 }

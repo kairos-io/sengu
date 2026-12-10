@@ -26,6 +26,8 @@
 #   make IMAGE=sway-desktop:hw             # change the image tag
 #   make BASE_IMAGE=ghcr.io/...:vX        # pin a different Hadron base
 #   make VERSION=v1.2.3                   # stamp a Kairos version
+#   make VERSION=main-12-20261210-3f01840 # stamp a main build (kairos-init
+#                                          gets v0.0.0-main.12)
 #   make CACHE_REF=ghcr.io/o/r:cache      # reuse a registry build cache (CI)
 
 DESKTOP      ?= sway
@@ -91,6 +93,16 @@ BUILD_ARGS += --build-arg FIRMWARE=$(FIRMWARE)
 endif
 ifdef VERSION
 BUILD_ARGS += --build-arg VERSION=$(VERSION)
+endif
+# kairos-init's --version must be semver (hashicorp/go-version), and a main
+# build's stamp, main-<run>-<YYYYMMDD>-<sha7> (pkg/isorelease MainStamp), is
+# not: kairos-init stops with "malformed version". For a stamp, kairos-init
+# gets v0.0.0-main.<run> instead (it lands in /etc/kairos-release); Sengu's
+# own release file, label and splash keep the stamp. A release tag or an empty
+# KAIROS_VERSION leaves the Dockerfile default, which is VERSION.
+KAIROS_VERSION ?= $(shell printf '%s\n' '$(VERSION)' | sed -nE 's/^main-([1-9][0-9]*)-[0-9]{8}-[0-9a-f]{7}$$/v0.0.0-main.\1/p')
+ifneq ($(KAIROS_VERSION),)
+BUILD_ARGS += --build-arg KAIROS_VERSION=$(KAIROS_VERSION)
 endif
 
 # Registry build cache, for CI. A fresh runner rebuilds every stage from source
