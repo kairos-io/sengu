@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/kairos-io/sengu/pkg/i18n"
+	"github.com/kairos-io/sengu/pkg/isorelease"
 )
 
 // MenuItem is one entry of the tray menu, independent of any tray library, so
@@ -104,7 +105,15 @@ func BuildMenu(st Status, releases []Latest, flavor, line string) []MenuItem {
 	if st.Channel == string(ChannelMain) {
 		newer = st.State == StateUpdateAvailable
 	}
-	if st.Latest != "" && (st.Pin != "" || newer) {
+	switch {
+	case st.Channel != string(ChannelMain) && isorelease.IsMainBuild(st.Installed):
+		// On Releases with a main build installed, Newer(tag, stamp) is
+		// always true, but the release is a return, not an update: offer
+		// it only when the daemon names one (ReturnTo), and say so.
+		if st.ReturnTo != "" {
+			menu = append(menu, MenuItem{ID: "install-latest", Label: i18n.Tf("Return to releases (%s)…", st.ReturnTo), Enabled: can})
+		}
+	case st.Latest != "" && (st.Pin != "" || newer):
 		label := i18n.Tf("Install %s", st.Latest)
 		if st.Pin != "" {
 			label = i18n.Tf("Install latest (%s)", st.Latest)

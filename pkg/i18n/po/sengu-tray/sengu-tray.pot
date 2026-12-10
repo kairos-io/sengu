@@ -195,6 +195,11 @@ msgstr ""
 
 #: cmd/sengu/menu.go
 #, go-format
+msgid "Return to releases (%s)…"
+msgstr ""
+
+#: cmd/sengu/menu.go
+#, go-format
 msgid "Install %s"
 msgstr ""
 

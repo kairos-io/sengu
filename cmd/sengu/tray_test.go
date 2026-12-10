@@ -724,6 +724,29 @@ func TestTrayMainUpdateLine(t *testing.T) {
 	}
 }
 
+// On Releases with a main build installed, the newest release is a
+// return: offered only when the daemon names it (ReturnTo), and worded as
+// one. It opens the Updates page, as an install does.
+func TestTrayReleasesOnMainBuildOffersTheReturn(t *testing.T) {
+	st := Status{State: StateUpToDate, Channel: "releases", Installed: mainStamp, Latest: "v0.4.0"}
+	if _, ok := find(BuildMenu(st, nil, "sway", gpuFull), "install-latest"); ok {
+		t.Fatal("a release offered as an update without ReturnTo")
+	}
+	st.ReturnTo = "v0.4.0"
+	it, ok := find(BuildMenu(st, nil, "sway", gpuFull), "install-latest")
+	if !ok || it.Label != "Return to releases (v0.4.0)…" || !it.Enabled {
+		t.Fatalf("install-latest %+v (found %v)", it, ok)
+	}
+	if page, ok := systemPage(it.ID); !ok || page != "updates" {
+		t.Fatalf("the return opens %q (%v), want the Updates page", page, ok)
+	}
+	// No channel in Status (an older daemon) is Releases.
+	st.Channel = ""
+	if it, ok := find(BuildMenu(st, nil, "sway", gpuFull), "install-latest"); !ok || it.Label != "Return to releases (v0.4.0)…" {
+		t.Fatalf("no channel: install-latest %+v (found %v)", it, ok)
+	}
+}
+
 func TestTrayMainAnnouncesAndInspectsTheMainImage(t *testing.T) {
 	f := &trayFake{
 		st:         Status{State: StateIdle, Channel: "main", Installed: "main-5-20261209-aaaaaaa"},

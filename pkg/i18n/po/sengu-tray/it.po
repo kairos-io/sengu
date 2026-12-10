@@ -197,6 +197,11 @@ msgstr "Errore: %s"
 
 #: cmd/sengu/menu.go
 #, go-format
+msgid "Return to releases (%s)…"
+msgstr "Torna alle versioni (%s)…"
+
+#: cmd/sengu/menu.go
+#, go-format
 msgid "Install %s"
 msgstr "Installa %s"
 
