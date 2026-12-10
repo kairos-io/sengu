@@ -267,19 +267,23 @@ func TestCLIStatusReleasesOnMainBuild(t *testing.T) {
 func TestApplyMainPullNotFound(t *testing.T) {
 	ref := ghcrRepo + ":" + isorelease.MainTag("sway")
 	notFound := "Error: GET https://ghcr.io/v2/kairos-io/sengu/manifests/sha256:" + hex64 + ": MANIFEST_UNKNOWN: manifest unknown"
+	// An early "not found" (a retried layer), then the pull goes on and the
+	// swap happens, then a hook fails: the slot was written.
+	lateFailure := []string{"pulling", notFound, "retrying", "unpacking", "moving active to passive", "running after-upgrade hook", "after-upgrade hook failed: exit status 1"}
 	for _, c := range []struct {
 		name  string
-		line  string
+		lines []string
 		move  bool
 		moved bool
 	}{
-		{"manifest unknown, tag moved", notFound, true, true},
-		{"other failure, tag moved", "after-upgrade hook failed: exit status 1", true, false},
-		{"manifest unknown, tag unchanged", notFound, false, false},
+		{"manifest unknown, tag moved", []string{"pulling", notFound}, true, true},
+		{"other failure, tag moved", []string{"pulling", "after-upgrade hook failed: exit status 1"}, true, false},
+		{"manifest unknown, tag unchanged", []string{"pulling", notFound}, false, false},
+		{"early manifest unknown, later failure, tag moved", lateFailure, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reg, reviewed := mainEnv(t, stamp5, ChannelMain, stamp7)
-			b := &fakeBackend{lines: []string{"pulling", c.line}, err: errors.New("kairos-agent upgrade: exit status 1")}
+			b := &fakeBackend{lines: c.lines, err: errors.New("kairos-agent upgrade: exit status 1")}
 			if c.move {
 				b.during = func() { publishMain(t, reg, stamp8) }
 			}
@@ -337,6 +341,9 @@ func TestPullNotFound(t *testing.T) {
 		{"exit status 1", []string{"BLOB_UNKNOWN: blob unknown to registry"}, true},
 		{"exit status 1", []string{"no space left on device"}, false},
 		{"exit status 1", []string{"file not found"}, false},
+		// Only the last lineTailMax lines count.
+		{"exit status 1", []string{"MANIFEST_UNKNOWN: manifest unknown", "a", "b", "hook failed"}, false},
+		{"exit status 1", []string{"a", "b", "MANIFEST_UNKNOWN: manifest unknown", "c", "d"}, true},
 	} {
 		if got := pullNotFound(errors.New(c.err), c.lines); got != c.want {
 			t.Errorf("%q %q: %v", c.err, c.lines, got)

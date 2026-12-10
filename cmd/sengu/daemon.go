@@ -736,7 +736,12 @@ type lineTail struct {
 	l  []string
 }
 
-const lineTailMax = 50
+// lineTailMax is how many of kairos-agent's last lines pullNotFound reads.
+// Few on purpose: a "not found" logged early (a layer retried, an optional
+// artifact) followed by a failure after the swap (an after-upgrade hook)
+// must not pass for a pull that found nothing, or the reboot-pending marker
+// would go from a swapped system.
+const lineTailMax = 3
 
 func (t *lineTail) add(line string) {
 	t.mu.Lock()
@@ -760,10 +765,15 @@ func (t *lineTail) lines() []string {
 // with no error body, "unexpected status code 404".
 var pullNotFoundMarks = []string{"MANIFEST_UNKNOWN", "BLOB_UNKNOWN", "NAME_UNKNOWN", "manifest unknown", "blob unknown", "unexpected status code 404"}
 
-// pullNotFound says whether a failed upgrade's error or output says the
-// registry did not find the image.
+// pullNotFound says whether a failed upgrade's error or the last
+// lineTailMax lines of its output say the registry did not find the image.
+// kairos-agent stops at the first error, so a pull that found nothing ends
+// its output; an earlier line is not looked at.
 func pullNotFound(err error, lines []string) bool {
-	for _, s := range append(lines, err.Error()) {
+	if len(lines) > lineTailMax {
+		lines = lines[len(lines)-lineTailMax:]
+	}
+	for _, s := range append(append([]string(nil), lines...), err.Error()) {
 		for _, m := range pullNotFoundMarks {
 			if strings.Contains(s, m) {
 				return true

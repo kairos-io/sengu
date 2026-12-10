@@ -226,7 +226,10 @@ push to main (not on a pull request, a manual run or a fork).
   the user reviewed, or the pull fails with "not found", the job fails
   with "A newer development build was published. Check again." and the
   daemon runs a Check. Nothing installs an image the user did not review.
-  *(My call.)*
+  *(My call.)* "Not found" is read only in kairos-agent's error and its
+  last 3 output lines: an earlier "not found" followed by a failure after
+  the swap (a hook) is a failed install, and the reboot-pending marker
+  stays.
 - **Automatic updates:** they follow the channel. On Main, the daily run
   installs a newer main build under the same guards as today: battery,
   metered network, live media, rollback and recovery boots, and the hold.
