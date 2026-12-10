@@ -7137,6 +7137,7 @@ COPY pkg/isorelease/ pkg/isorelease/
 COPY pkg/recoverykey/ pkg/recoverykey/
 COPY pkg/firewall/ pkg/firewall/
 COPY pkg/shares/ pkg/shares/
+COPY pkg/shortcuts/ pkg/shortcuts/
 COPY pkg/printing/ pkg/printing/
 COPY pkg/fwupd/ pkg/fwupd/
 COPY pkg/flatpak/ pkg/flatpak/
@@ -7283,6 +7284,7 @@ COPY pkg/isorelease/ pkg/isorelease/
 COPY pkg/recoverykey/ pkg/recoverykey/
 COPY pkg/firewall/ pkg/firewall/
 COPY pkg/shares/ pkg/shares/
+COPY pkg/shortcuts/ pkg/shortcuts/
 COPY pkg/printing/ pkg/printing/
 COPY pkg/fwupd/ pkg/fwupd/
 COPY pkg/flatpak/ pkg/flatpak/
