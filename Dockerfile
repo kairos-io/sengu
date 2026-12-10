@@ -6712,10 +6712,10 @@ RUN --mount=type=cache,id=cosmic-cargo-registry,target=/usr/local/cargo/registry
     test "$(cat /cosmic-theme/usr/share/cosmic/com.system76.CosmicTheme.Mode/v1/is_dark)" = true
 
 # Sengu's own COSMIC panel applets: applets/, a Cargo workspace (see
-# applets/Cargo.toml and applets/justfile): the Sengu mark and the focused
-# app at the left of the top bar (sengu-applet-mark, panel ID
-# io.kairos.Sengu.Mark) and the quick settings at the right
-# (sengu-applet-quick, io.kairos.Sengu.QuickSettings), and the window
+# applets/Cargo.toml and applets/justfile): the Sengu mark at the left of the
+# top bar (sengu-applet-mark, panel ID io.kairos.Sengu.Mark), the quick
+# settings at the right (sengu-applet-quick, io.kairos.Sengu.QuickSettings)
+# and the window
 # switcher's COSMIC helper (sengu-switcher-cosmic, installed to
 # /usr/libexec: it lists, focuses, closes and pictures the toplevels for
 # sengu-switcher, pkg/switcher/cosmic.go). Built like a stock

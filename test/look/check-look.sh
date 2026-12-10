@@ -203,7 +203,7 @@ if [ "$DESKTOP" = cosmic ]; then
         "own=\$(sed -n 's/^id //p' $L/layout.kdl); test -n \"\$own\"; for f in /usr/share/cosmic-layouts/*/layout.kdl; do [ \$f = $L/layout.kdl ] && continue; o=\$(sed -n 's/^id //p' \$f); [ \"\$own\" -lt \"\$o\" ] || exit 1; done; test \$(ls -d /usr/share/cosmic-layouts/*/ | wc -l) -gt 1"
 fi
 
-# --- COSMIC top bar: the Sengu mark, the focused app, quick settings (applets/)
+# --- COSMIC top bar: the Sengu mark, quick settings (applets/)
 if [ "$DESKTOP" = cosmic ]; then
     B=/usr/bin/sengu-applet-mark
     check "sengu-applet-mark is installed and links (ldd clean)" \
@@ -212,8 +212,12 @@ if [ "$DESKTOP" = cosmic ]; then
         "grep -qa window_controls_left $B"
     check "the mark's icon is a symbolic icon in hicolor" \
         "grep -q '<svg' /usr/share/icons/hicolor/scalable/apps/io.kairos.Sengu.Mark-symbolic.svg"
-    check "the mark's applet entry runs sengu-applet-mark, a panel applet with the host display" \
-        "D=/usr/share/applications/io.kairos.Sengu.Mark.desktop; grep -qx 'Exec=sengu-applet-mark' \$D && grep -qx 'X-CosmicApplet=true' \$D && grep -qx 'X-HostWaylandDisplay=true' \$D"
+    check "the mark's applet entry runs sengu-applet-mark, a panel applet" \
+        "D=/usr/share/applications/io.kairos.Sengu.Mark.desktop; grep -qx 'Exec=sengu-applet-mark' \$D && grep -qx 'X-CosmicApplet=true' \$D"
+    # The mark follows no window: a name next to it would move the workspaces
+    # at every change of focus.
+    check "the mark's applet does not ask for the host display" \
+        "! grep -q X-HostWaylandDisplay /usr/share/applications/io.kairos.Sengu.Mark.desktop"
     check "the mark opens sengu-menu, which is on the image" \
         "grep -qa sengu-menu $B && test -x /usr/bin/sengu-menu"
     check "the top bar starts with the mark, then the workspaces" \
