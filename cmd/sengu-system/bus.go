@@ -63,7 +63,21 @@ type Status struct {
 	// says the automatic update installed it.
 	Staged     string
 	StagedAuto bool
+	// Channel is the update channel, "releases" or "main" ("" from an old
+	// daemon: releases). On Main, Latest is the newest main build's stamp.
+	Channel string
+	// ReturnTo is the newest release, set only on Releases while a main
+	// build is installed: offered as a return, never as an update.
+	ReturnTo string
+	// MainMissing: on Main, no development build is published yet.
+	MainMissing bool
 }
+
+// Update channels (cmd/sengu/channel.go).
+const (
+	channelReleases = "releases"
+	channelMain     = "main"
+)
 
 // Busy says whether the daemon runs a job.
 func (s Status) Busy() bool {
@@ -128,6 +142,16 @@ type AutoStatus struct {
 	LastTime                                    int64
 	LastResult, LastVersion, LastDetail, Staged string
 	StagedAuto                                  bool
+}
+
+// ChannelInfo is the daemon's ChannelStatus: the channel, whether Main may
+// be chosen (Reason says why not), and whether the running version is a
+// main build.
+type ChannelInfo struct {
+	Channel       string
+	Available     bool
+	Reason        string
+	InstalledMain bool
 }
 
 // Credentials go to the daemon through a pipe, never as a D-Bus string:
@@ -213,6 +237,10 @@ type Daemon interface {
 	// start (hidden by default), behind polkit's settings action.
 	BootMenuStatus() (BootMenu, error)
 	SetBootMenu(show bool) error
+	// ChannelStatus and SetChannel: the update channel, Releases or Main
+	// (development builds), behind polkit's settings action.
+	ChannelStatus() (ChannelInfo, error)
+	SetChannel(channel string) error
 	// AddPrinter, RemovePrinter and SetDefaultPrinter change the CUPS
 	// queues through lpadmin, behind polkit's printers action.
 	AddPrinter(name, uri, info, location string) error
@@ -367,6 +395,7 @@ func statusFromDict(m map[string]dbus.Variant) Status {
 		Pending: str(m, "pending"), ExtResult: str(m, "ext_result"), ExtDetail: str(m, "ext_detail"),
 		BackupResult: str(m, "backup_result"), BackupDetail: str(m, "backup_detail"),
 		Staged: str(m, "staged"), StagedAuto: boolean(m, "staged_auto"),
+		Channel: str(m, "channel"), ReturnTo: str(m, "return_to"), MainMissing: boolean(m, "main_missing"),
 	}
 }
 
@@ -593,6 +622,25 @@ func (d *busDaemon) BootMenuStatus() (BootMenu, error) {
 }
 
 func (d *busDaemon) SetBootMenu(show bool) error { return d.call(0, "SetBootMenu", nil, show) }
+
+func (d *busDaemon) ChannelStatus() (ChannelInfo, error) {
+	var m map[string]dbus.Variant
+	if err := d.call(0, "ChannelStatus", []any{&m}); err != nil {
+		return ChannelInfo{}, err
+	}
+	return channelFromDict(m), nil
+}
+
+func channelFromDict(m map[string]dbus.Variant) ChannelInfo {
+	return ChannelInfo{Channel: str(m, "channel"), Available: boolean(m, "available"),
+		Reason: str(m, "reason"), InstalledMain: boolean(m, "installed_main")}
+}
+
+// SetChannel saves the channel and waits for the check the daemon then
+// runs, so it gets the long timeout.
+func (d *busDaemon) SetChannel(ch string) error {
+	return d.callTimeout(longTimeout, "SetChannel", nil, ch)
+}
 
 // printerTimeout covers AddPrinter, which waits while lpadmin asks the
 // printer what it can do (the daemon gives up after 90 s).

@@ -54,8 +54,14 @@ func headline(st Status) string {
 		if st.Pin != "" {
 			return i18n.Tf("Sengu %s (pinned)", st.Installed)
 		}
+		if isorelease.IsMainBuild(st.Installed) {
+			return versionLine(st.Installed)
+		}
 		return i18n.Tf("Sengu %s is up to date", st.Installed)
 	case StateUpdateAvailable:
+		if isorelease.IsMainBuild(st.Latest) {
+			return i18n.Tf("A newer development build is ready: %s", st.Latest)
+		}
 		return i18n.Tf("Sengu %s is available", st.Latest)
 	case StateInspecting:
 		return i18n.T("Checking the image…")
@@ -82,7 +88,30 @@ func headline(st Status) string {
 	if st.Installed == "" {
 		return "Sengu"
 	}
-	return "Sengu " + st.Installed
+	return versionLine(st.Installed)
+}
+
+// versionLine is "Sengu <version>", and for a main build's stamp
+// "Sengu <stamp> · development build".
+func versionLine(v string) string {
+	if isorelease.IsMainBuild(v) {
+		return i18n.Tf("Sengu %s · development build", v)
+	}
+	return "Sengu " + v
+}
+
+// channelNotes are the Updates page's lines about the channel: no main
+// build published yet on Main, or the release a main build can return to
+// on Releases.
+func channelNotes(st Status) []string {
+	var out []string
+	if st.Channel == channelMain && st.MainMissing {
+		out = append(out, i18n.T("No development build is published yet."))
+	}
+	if st.Channel != channelMain && st.ReturnTo != "" && st.ReturnTo != st.Staged {
+		out = append(out, i18n.Tf("You run a development build. Install Sengu %s to return to releases; it is older than the build you run now.", st.ReturnTo))
+	}
+	return out
 }
 
 // installsAllowed: never while a job runs or a reboot is pending (the tray's
@@ -98,8 +127,14 @@ func installsAllowed(st Status) bool {
 // UpdateOffer is what the Updates page offers in a state.
 type UpdateOffer struct {
 	Headline string
-	// Latest is the release "Install" installs, "" when there is none.
-	Latest     string
+	// Latest is the release "Install" installs, "" when there is none. On
+	// Main it is the newer main build's stamp.
+	Latest string
+	// Main: the channel is Main, so Latest installs the -main image.
+	Main bool
+	// Return is the release a main build on Releases can go back to: an
+	// offer, never an update.
+	Return     string
 	CanInstall bool
 	// Others are the other published releases, newest first.
 	Others   []string
@@ -118,13 +153,27 @@ func OfferFor(st Status, tags []string, line string) UpdateOffer {
 		return o
 	}
 	o.CanInstall = installsAllowed(st)
+	o.Main = st.Channel == channelMain
+	mainBuild := isorelease.IsMainBuild(st.Installed)
+	switch {
+	case o.Main:
+		// The newer development build; no release is offered on Main.
+		if isorelease.IsMainBuild(st.Latest) && st.Latest != st.Staged &&
+			(!mainBuild || isorelease.MainNewer(st.Latest, st.Installed)) {
+			o.Latest = st.Latest
+		}
 	// A pinned system says up to date, but "latest" is how it leaves the pin.
-	// A staged version is installed already: it waits for the restart.
-	if st.Latest != "" && st.Latest != st.Staged && (st.Pin != "" || isorelease.Newer(st.Latest, st.Installed)) {
+	// A staged version is installed already: it waits for the restart. A
+	// main build is never offered a release as an update (Newer calls any
+	// release newer than a stamp): ReturnTo is its offer.
+	case st.Latest != "" && st.Latest != st.Staged && !mainBuild && (st.Pin != "" || isorelease.Newer(st.Latest, st.Installed)):
 		o.Latest = st.Latest
 	}
+	if !o.Main && st.ReturnTo != "" && st.ReturnTo != st.Staged {
+		o.Return = st.ReturnTo
+	}
 	for _, t := range tags {
-		if isorelease.IsTag(t) && t != st.Installed && t != o.Latest && t != st.Staged {
+		if !o.Main && isorelease.IsTag(t) && t != st.Installed && t != o.Latest && t != o.Return && t != st.Staged {
 			o.Others = append(o.Others, t)
 		}
 	}

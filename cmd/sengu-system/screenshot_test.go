@@ -38,7 +38,16 @@ func TestMain(m *testing.M) {
 	if os.Getenv("EGL_PLATFORM") == "" {
 		os.Setenv("EGL_PLATFORM", "surfaceless")
 	}
-	os.Exit(m.Run())
+	// The user's own settings (Developer options, devopts.go) must not
+	// reach the pages under test.
+	cfg, err := os.MkdirTemp("", "sengu-system-config-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("XDG_CONFIG_HOME", cfg)
+	code := m.Run()
+	os.RemoveAll(cfg)
+	os.Exit(code)
 }
 
 // needGPU skips a screenshot test without a headless GPU context, or with

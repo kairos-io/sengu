@@ -13,7 +13,7 @@ import (
 func init() {
 	pageMakers[PageUpdates] = func(u *UI) pageView {
 		p := &updatesPage{u: u}
-		u.onJobEnd(func(string, Status) { p.loadHistory(); p.loadAuto(); p.loadBootMenu() })
+		u.onJobEnd(func(string, Status) { p.loadHistory(); p.loadAuto(); p.loadBootMenu(); u.loadChannel() })
 		return p
 	}
 }
@@ -48,6 +48,14 @@ type updatesPage struct {
 	bootWorking bool
 	bootToggle  widget.Clickable
 
+	// chanReleases and chanMain are the CHANNEL section's choices
+	// (page_updates_channel.go); chanWorking while the channel changes,
+	// chanNote what the last change has to say. Under u.mu.
+	chanReleases, chanMain widget.Clickable
+	chanWorking, chanNote  string
+	// ret installs the release a main build returns to.
+	ret widget.Clickable
+
 	// firm is the FIRMWARE section (firmware.go), under u.mu.
 	firm firmwareState
 	// appsLink opens the Apps page's Updates tab.
@@ -59,6 +67,7 @@ func (p *updatesPage) Shown() {
 		p.image = guikit.NewField(true)
 	}
 	p.refresh(false)
+	p.u.loadDevOptions()
 	p.loadHistory()
 	p.loadAuto()
 	p.loadBootMenu()
@@ -222,8 +231,18 @@ func (p *updatesPage) Update(gtx layout.Context) {
 		u.showTab(PageApps, tabUpdates)
 	}
 	if p.install.Clicked(gtx) && o.Latest != "" && o.CanInstall {
-		p.installTag(o.Latest)
+		if o.Main {
+			// The newer development build: the -main image, through the
+			// same install path (Inspect, then Apply of that digest).
+			u.startInstall(versionLine(o.Latest), u.sys.Release.MainImage(), false, "")
+		} else {
+			p.installTag(o.Latest)
+		}
 	}
+	if p.ret.Clicked(gtx) && o.Latest == "" && o.Return != "" && o.CanInstall {
+		p.installTag(o.Return)
+	}
+	p.updateChannelClicks(gtx)
 	for i := range p.others {
 		if p.others[i].Clicked(gtx) && i < len(o.Others) && o.CanInstall {
 			p.installTag(o.Others[i])
@@ -303,6 +322,9 @@ func (p *updatesPage) Footer() (leading, trailing []guikit.Action) {
 	if o.Latest != "" {
 		trailing = append(trailing, guikit.Action{Click: &p.install, Kind: guikit.ButtonPrimary,
 			Label: i18n.Tf("Install %s", o.Latest), Disabled: !o.CanInstall || !p.u.sys.Admin})
+	} else if o.Return != "" {
+		trailing = append(trailing, guikit.Action{Click: &p.ret, Kind: guikit.ButtonPrimary,
+			Label: i18n.Tf("Install %s", o.Return), Disabled: !o.CanInstall || !p.u.sys.Admin})
 	}
 	if o.Restart {
 		trailing = append(trailing, guikit.Action{Click: &p.restart, Kind: guikit.ButtonPrimary, Label: i18n.T("Restart now"),
@@ -335,13 +357,21 @@ func (p *updatesPage) Body(gtx layout.Context) layout.Dimensions {
 			c.add(u.errorBox(orUnknown(why)))
 			return c.layout(gtx)
 		}
+		if w := p.channelSection(); w != nil {
+			c.add(w)
+			c.gap(28)
+		}
 		c.add(u.lead(o.Headline))
-		sub := i18n.Tf("Installed: Sengu %[1]s · %[2]s", orUnknown(st.Installed), lineLabel(u.sys.Release.Image()))
+		sub := p.installedLine(st)
 		if st.Pin != "" {
 			sub += " · " + i18n.Tf("pinned to %s (installing the latest release removes the pin)", st.Pin)
 		}
 		c.gap(6)
 		c.add(u.dim(sub))
+		for _, l := range channelNotes(st) {
+			c.gap(12)
+			c.add(u.notice(l))
+		}
 		if st.State == StateError && st.Detail != "" {
 			c.gap(12)
 			c.add(u.errorBox(st.Detail))

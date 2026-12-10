@@ -36,9 +36,12 @@ type aboutPage struct {
 	// graphics is the Graphics row, read when the page opens; "" hides
 	// the row. Under u.mu.
 	graphics string
+	// devToggle turns Developer options on and off (devopts.go).
+	devToggle widget.Clickable
 }
 
 func (p *aboutPage) Shown() {
+	p.u.loadDevOptions()
 	p.u.async(func() {
 		g := graphicsLine(p.u.sys.Release.GPU == isorelease.GPUVM)
 		p.u.mu.Lock()
@@ -108,7 +111,32 @@ func (p *aboutPage) notesURL() string {
 	return "https://github.com/" + rel.GitHubRepo + "/releases/tag/" + rel.Version
 }
 
+// devView is the Developer options row now.
+func (p *aboutPage) devView() devOptionsView {
+	u := p.u
+	st, _, _ := u.status()
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return devOptionsViewOf(u.devopts.on, u.devopts.ch, st, u.sys.Release.TrustedBoot)
+}
+
+// setDev saves Developer options: the user's own file, no password.
+func (p *aboutPage) setDev(on bool) {
+	if err := saveDeveloperOptions(on); err != nil {
+		p.u.tell(i18n.T("Developer options"), err.Error())
+		return
+	}
+	p.u.mu.Lock()
+	p.u.devopts.on = on
+	p.u.mu.Unlock()
+}
+
 func (p *aboutPage) Update(gtx layout.Context) {
+	if p.devToggle.Clicked(gtx) {
+		if v := p.devView(); !v.Hidden && v.Enabled && v.Toggle != "" {
+			p.setDev(!v.On)
+		}
+	}
 	if p.notes.Clicked(gtx) {
 		if url := p.notesURL(); url != "" {
 			if err := p.u.hooks.Start("xdg-open", url); err != nil {
@@ -153,6 +181,7 @@ func (p *aboutPage) Body(gtx layout.Context) layout.Dimensions {
 	u.mu.Lock()
 	graphics := p.graphics
 	u.mu.Unlock()
+	dev := p.devView()
 	if graphics != "" {
 		rows = append(rows, [2]string{i18n.T("Graphics"), graphics})
 	}
@@ -175,6 +204,14 @@ func (p *aboutPage) Body(gtx layout.Context) layout.Dimensions {
 		c.add(u.group(rc...))
 		c.gap(16)
 		c.add(u.dim(i18n.T("Sengu is free software under the Apache License 2.0.")))
+		if !dev.Hidden {
+			var as []guikit.Action
+			if dev.Toggle != "" {
+				as = append(as, guikit.Action{Click: &p.devToggle, Kind: guikit.ButtonSecondary, Label: dev.Toggle, Disabled: !dev.Enabled})
+			}
+			c.gap(28)
+			c.add(u.group(u.actionRow("devopts", i18n.T("Developer options"), dev.Sub, nil, as...)))
+		}
 		return c.layout(gtx)
 	})
 }

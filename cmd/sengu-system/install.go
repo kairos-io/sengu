@@ -25,6 +25,18 @@ type install struct {
 // set only for an image the user typed: only then may an overridable
 // refusal be lifted, and only by its own question.
 func (u *UI) startInstall(what, ref string, advanced bool, warning string) {
+	u.inspectAndInstall(what, ref, advanced, warning, false)
+}
+
+// startConfirmedInstall is startInstall for an install the user already
+// confirmed in a question of its own (the return to releases): a trusted
+// image with nothing to warn about installs at once, with the digest
+// Inspect resolved; anything else is still asked about.
+func (u *UI) startConfirmedInstall(what, ref string) {
+	u.inspectAndInstall(what, ref, false, "", true)
+}
+
+func (u *UI) inspectAndInstall(what, ref string, advanced bool, warning string, confirmed bool) {
 	d := u.hooks.Daemon
 	if d == nil {
 		u.tell(i18n.T("Cannot install"), i18n.T("The update service (sengu-updated) is not available."))
@@ -53,11 +65,16 @@ func (u *UI) startInstall(what, ref string, advanced bool, warning string) {
 			u.tell(i18n.Tf("Cannot install %s", what), info.Refusal)
 			return
 		}
+		lineChange := info.GPU != "" && info.GPU != u.sys.Release.Line()
+		if confirmed && q == "" && info.Refusal == "" && info.Trusted && !lineChange {
+			u.apply(ref, info.Digest, false)
+			return
+		}
 		var b strings.Builder
 		if warning != "" {
 			b.WriteString(warning + "\n\n")
 		}
-		if info.GPU != "" && info.GPU != u.sys.Release.Line() && warning == "" {
+		if lineChange && warning == "" {
 			b.WriteString(lineWarning(info.GPU) + "\n\n")
 		}
 		b.WriteString(strings.Join(InspectReport(info), "\n"))

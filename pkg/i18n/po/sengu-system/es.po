@@ -92,6 +92,7 @@ msgid "Off. You are told when updates are ready, and you install them here."
 msgstr "Desactivado. Se le avisa cuando hay actualizaciones y usted las instala aquí."
 
 #: cmd/sengu-system/apps.go
+#: cmd/sengu-system/devopts.go
 #: cmd/sengu-system/firewall.go
 #: cmd/sengu-system/model.go
 #: cmd/sengu-system/page_bluetooth.go
@@ -107,6 +108,7 @@ msgid "On. Once a day, not on a metered connection or a low battery. An app that
 msgstr "Activado. Una vez al día, no con una conexión de uso medido ni con la batería baja. Una aplicación abierta se actualiza la próxima vez que se inicie."
 
 #: cmd/sengu-system/apps.go
+#: cmd/sengu-system/devopts.go
 #: cmd/sengu-system/firewall.go
 #: cmd/sengu-system/model.go
 #: cmd/sengu-system/page_bluetooth.go
@@ -294,6 +296,7 @@ msgstr "La VPN lo pide para conectarse."
 #: cmd/sengu-system/page_printers.go
 #: cmd/sengu-system/page_security.go
 #: cmd/sengu-system/page_updates.go
+#: cmd/sengu-system/page_updates_channel.go
 #: cmd/sengu-system/page_users.go
 #: cmd/sengu-system/remote.go
 #: cmd/sengu-system/shares.go
@@ -904,6 +907,26 @@ msgstr "falta la página de prueba de CUPS: %v"
 #: cmd/sengu-system/cups.go
 msgid "no printer search on this system"
 msgstr "no hay búsqueda de impresoras en este sistema"
+
+#: cmd/sengu-system/devopts.go
+msgid "Switch to Releases first."
+msgstr "Primero cambie al canal Versiones."
+
+#: cmd/sengu-system/devopts.go
+msgid "Development builds are not available with Trusted Boot."
+msgstr "Las compilaciones de desarrollo no están disponibles con Trusted Boot."
+
+#: cmd/sengu-system/devopts.go
+msgid "Development builds are not available on this system."
+msgstr "Las compilaciones de desarrollo no están disponibles en este sistema."
+
+#: cmd/sengu-system/devopts.go
+msgid "On. The Updates page shows the update channel, where you can choose development builds."
+msgstr "Activadas. La página Actualizaciones muestra el canal de actualización, donde puede elegir las compilaciones de desarrollo."
+
+#: cmd/sengu-system/devopts.go
+msgid "Off. Turn it on to choose development builds on the Updates page."
+msgstr "Desactivadas. Actívelas para elegir las compilaciones de desarrollo en la página Actualizaciones."
 
 #: cmd/sengu-system/dialog.go
 #: cmd/sengu-system/fprint_section.go
@@ -1593,6 +1616,7 @@ msgstr "Comprobando %s…"
 
 #: cmd/sengu-system/install.go
 #: cmd/sengu-system/page_updates.go
+#: cmd/sengu-system/page_updates_channel.go
 #, go-format
 msgid "Cannot install %s"
 msgstr "No se puede instalar %s"
@@ -1720,6 +1744,11 @@ msgstr "Sengu %s está actualizado"
 
 #: cmd/sengu-system/model.go
 #, go-format
+msgid "A newer development build is ready: %s"
+msgstr "Hay una compilación de desarrollo más reciente: %s"
+
+#: cmd/sengu-system/model.go
+#, go-format
 msgid "Sengu %s is available"
 msgstr "Sengu %s está disponible"
 
@@ -1760,6 +1789,20 @@ msgstr "La actualización está instalada; reinicie para usarla"
 #: cmd/sengu-system/model.go
 msgid "The last check failed"
 msgstr "La última comprobación falló"
+
+#: cmd/sengu-system/model.go
+#, go-format
+msgid "Sengu %s · development build"
+msgstr "Sengu %s · compilación de desarrollo"
+
+#: cmd/sengu-system/model.go
+msgid "No development build is published yet."
+msgstr "Todavía no se ha publicado ninguna compilación de desarrollo."
+
+#: cmd/sengu-system/model.go
+#, go-format
+msgid "You run a development build. Install Sengu %s to return to releases; it is older than the build you run now."
+msgstr "Está usando una compilación de desarrollo. Instale Sengu %s para volver a las versiones; es más antigua que la compilación que usa ahora."
 
 #: cmd/sengu-system/model.go
 msgid "the release file names no image repository"
@@ -3896,6 +3939,10 @@ msgid "Software (graphics driver off)"
 msgstr "Software (controlador gráfico desactivado)"
 
 #: cmd/sengu-system/page_other.go
+msgid "Developer options"
+msgstr "Opciones para desarrolladores"
+
+#: cmd/sengu-system/page_other.go
 msgid "Cannot open the release notes"
 msgstr "No se pueden abrir las notas de la versión"
 
@@ -4251,6 +4298,7 @@ msgid "Checking…"
 msgstr "Comprobando…"
 
 #: cmd/sengu-system/page_updates.go
+#: cmd/sengu-system/page_updates_channel.go
 #, go-format
 msgid "Install %s"
 msgstr "Instalar %s"
@@ -4258,11 +4306,6 @@ msgstr "Instalar %s"
 #: cmd/sengu-system/page_updates.go
 msgid "Sengu updates as a whole image: the running system is not touched, the new one starts at the next boot, and the previous one stays in the boot menu."
 msgstr "Sengu se actualiza como una imagen completa: el sistema en ejecución no se toca, el nuevo se inicia en el próximo arranque y el anterior queda en el menú de arranque."
-
-#: cmd/sengu-system/page_updates.go
-#, go-format
-msgid "Installed: Sengu %[1]s · %[2]s"
-msgstr "Instalado: Sengu %[1]s · %[2]s"
 
 #: cmd/sengu-system/page_updates.go
 #, go-format
@@ -4353,6 +4396,77 @@ msgstr "Menú de arranque"
 #: cmd/sengu-system/page_updates_bootmenu.go
 msgid "Show the boot menu at start"
 msgstr "Mostrar el menú de arranque al iniciar"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Development builds come from every change to Sengu's main branch. They are not tested like releases and may break. You can return to releases at any time."
+msgstr "Las compilaciones de desarrollo salen de cada cambio en la rama main de Sengu. No se prueban como las versiones y pueden fallar. Puede volver a las versiones en cualquier momento."
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "No release is available to install right now."
+msgstr "Ahora no hay ninguna versión para instalar."
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Use development builds?"
+msgstr "¿Usar las compilaciones de desarrollo?"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Use development builds"
+msgstr "Usar compilaciones de desarrollo"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Return to releases?"
+msgstr "¿Volver a las versiones?"
+
+#: cmd/sengu-system/page_updates_channel.go
+#, go-format
+msgid "This installs Sengu %s, which is older than the development build you run now. Your files and settings stay."
+msgstr "Se instalará Sengu %s, que es más antigua que la compilación de desarrollo que usa ahora. Sus archivos y su configuración se conservan."
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Stay on development builds"
+msgstr "Seguir con compilaciones de desarrollo"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Changing the update channel…"
+msgstr "Cambiando el canal de actualización…"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Update channel"
+msgstr "Canal de actualización"
+
+#: cmd/sengu-system/page_updates_channel.go
+#, go-format
+msgid "Installed: Sengu %[1]s · development build · %[2]s"
+msgstr "Instalado: Sengu %[1]s · compilación de desarrollo · %[2]s"
+
+#: cmd/sengu-system/page_updates_channel.go
+#, go-format
+msgid "Installed: Sengu %[1]s · %[2]s"
+msgstr "Instalado: Sengu %[1]s · %[2]s"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Releases"
+msgstr "Versiones"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Tested versions of Sengu. Recommended."
+msgstr "Versiones de Sengu probadas. Recomendado."
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Main (development builds)"
+msgstr "Main (compilaciones de desarrollo)"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Every change to the main branch. May break."
+msgstr "Cada cambio en la rama main. Puede fallar."
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Channel"
+msgstr "Canal"
+
+#: cmd/sengu-system/page_updates_channel.go
+msgid "Only an administrator can change the update channel."
+msgstr "Solo un administrador puede cambiar el canal de actualización."
 
 #: cmd/sengu-system/page_users.go
 msgid "Only an administrator can add, remove or change other users."

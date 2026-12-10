@@ -152,6 +152,8 @@ type UI struct {
 	appUpdatesKnown bool
 	// toTab is the tab of toShow ("apps updates").
 	toTab string
+	// devopts is Developer options and the update channel (devopts.go).
+	devopts devState
 	// newPal is a palette set from another goroutine, applied at the
 	// next frame.
 	newPal *guikit.Palette

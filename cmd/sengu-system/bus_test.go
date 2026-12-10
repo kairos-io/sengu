@@ -301,3 +301,22 @@ func TestFirewallFromDictBroken(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// The channel keys of Status and ChannelStatus (cmd/sengu/dbus.go,
+// cmd/sengu/channel.go).
+func TestChannelFromDicts(t *testing.T) {
+	st := statusFromDict(map[string]dbus.Variant{
+		"state": dbus.MakeVariant("up-to-date"), "channel": dbus.MakeVariant("releases"),
+		"return_to": dbus.MakeVariant("v0.4.0"), "main_missing": dbus.MakeVariant(true),
+	})
+	if st.Channel != "releases" || st.ReturnTo != "v0.4.0" || !st.MainMissing {
+		t.Fatalf("status %+v", st)
+	}
+	ch := channelFromDict(map[string]dbus.Variant{
+		"channel": dbus.MakeVariant("main"), "available": dbus.MakeVariant(true),
+		"reason": dbus.MakeVariant(""), "installed_main": dbus.MakeVariant(true),
+	})
+	if ch != (ChannelInfo{Channel: "main", Available: true, InstalledMain: true}) {
+		t.Fatalf("channel %+v", ch)
+	}
+}

@@ -61,6 +61,8 @@ type fakeDaemon struct {
 	auto AutoStatus
 	// bootMenu is BootMenuStatus.
 	bootMenu BootMenu
+	// channel is ChannelStatus; SetChannel edits it and st.Channel.
+	channel ChannelInfo
 	// creds are the credentials of the backup calls, by call, for the
 	// tests to check (the call strings never hold one).
 	creds []Credentials
@@ -157,7 +159,7 @@ var (
 )
 
 // fakeOpen are the methods the daemon answers without polkit.
-var fakeOpen = map[string]bool{"Users": true, "UpdateHistory": true, "FirewallStatus": true, "AutoUpdateStatus": true}
+var fakeOpen = map[string]bool{"Users": true, "UpdateHistory": true, "FirewallStatus": true, "AutoUpdateStatus": true, "ChannelStatus": true}
 
 // refusalLocked is the daemon's answer to method before it does anything,
 // in the daemon's order: polkit, then the machine-in-use check, then the
@@ -326,6 +328,21 @@ func (f *fakeDaemon) BootMenuStatus() (BootMenu, error) {
 }
 func (f *fakeDaemon) SetBootMenu(show bool) error {
 	return f.change("SetBootMenu", false, func() error { f.bootMenu.Show = show; return nil }, fmt.Sprint(show))
+}
+func (f *fakeDaemon) ChannelStatus() (ChannelInfo, error) {
+	err := f.do("ChannelStatus")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.channel, err
+}
+func (f *fakeDaemon) SetChannel(ch string) error {
+	return f.change("SetChannel", false, func() error {
+		f.channel.Channel, f.st.Channel = ch, ch
+		if ch == "main" {
+			f.st.ReturnTo = ""
+		}
+		return nil
+	}, ch)
 }
 func (f *fakeDaemon) SetFirewall(on bool) error {
 	return f.change("SetFirewall", false, func() error { f.fw.On = on; return nil }, fmt.Sprint(on))
