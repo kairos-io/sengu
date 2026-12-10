@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -154,7 +154,26 @@ func ComboFromKey(name key.Name, mods key.Modifiers) (string, error) {
 	return strings.Join(append(parts, sym), "+"), nil
 }
 
-var keysymRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
+// validSym tells if sym is a keysym the page can make (keysymName's
+// outputs): a lower-case letter, a digit, F1-F12 or one of keyNames. A
+// hand-edited list with any other key is refused, so the desktop file never
+// names a key the desktop cannot read, and "Super+T" cannot dodge the checks
+// that "Super+t" meets.
+func validSym(sym string) bool {
+	switch {
+	case len(sym) == 1 && (sym[0] >= 'a' && sym[0] <= 'z' || sym[0] >= '0' && sym[0] <= '9'):
+		return true
+	case len(sym) >= 2 && len(sym) <= 3 && sym[0] == 'F':
+		n, err := strconv.Atoi(sym[1:])
+		return err == nil && n >= 1 && n <= 12 && sym[1] != '0'
+	}
+	for _, v := range keyNames {
+		if v == sym {
+			return true
+		}
+	}
+	return false
+}
 
 // splitCombo returns the modifiers and the key of a canonical combo, or
 // ok=false when the combo is not in canonical form.
@@ -162,7 +181,7 @@ func splitCombo(combo string) (mods []string, sym string, ok bool) {
 	parts := strings.Split(combo, "+")
 	sym = parts[len(parts)-1]
 	mods = parts[:len(parts)-1]
-	if !keysymRe.MatchString(sym) || len(mods) == 0 {
+	if !validSym(sym) || len(mods) == 0 {
 		return nil, "", false
 	}
 	// Canonical order, no repeats: the modifiers must be a subsequence of modOrder.

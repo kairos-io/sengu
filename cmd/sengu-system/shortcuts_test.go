@@ -76,10 +76,10 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 		t.Fatalf("got %v %v", got, warns)
 	}
 	b, _ := os.ReadFile(p)
-	bad := string(b) + "no tabs here\nCtrl\tx\ty\nSuper+t\tdup\tfoot\nShift+a\tn\tc\nSuper+x\t\tfoot\n"
+	bad := string(b) + "no tabs here\nCtrl\tx\ty\nSuper+t\tdup\tfoot\nShift+a\tn\tc\nSuper+x\t\tfoot\nSuper+Frob\tf\tc\nSuper+T\tt\tc\nSuper+Shift\ts\tc\nSuper+F13\tf\tc\n"
 	os.WriteFile(p, []byte(bad), 0o600)
 	got, warns = LoadShortcuts(p)
-	if len(got) != 2 || len(warns) != 5 {
+	if len(got) != 2 || len(warns) != 9 {
 		t.Fatalf("got %v, %d warnings %v", got, len(warns), warns)
 	}
 	if g, w := LoadShortcuts(filepath.Join(t.TempDir(), "none")); g != nil || w != nil {
@@ -96,7 +96,7 @@ func TestCheckShortcut(t *testing.T) {
 	ok := Shortcut{"Super+y", "Mail", "mail"}
 	many := make([]Shortcut, 50)
 	for i := range many {
-		many[i] = Shortcut{"Super+F" + string(rune('a'+i%26)) + string(rune('a'+i/26)), "x", "y"}
+		many[i] = Shortcut{[]string{"Super+", "Ctrl+", "Alt+"}[i/26] + string(rune('a'+i%26)), "x", "y"}
 	}
 	cases := []struct {
 		name string
@@ -117,7 +117,7 @@ func TestCheckShortcut(t *testing.T) {
 		{"nl", Shortcut{"Super+y", "a", "x\ny"}, list, -1, errMultiLine},
 		{"desktop", Shortcut{"Super+Return", "a", "b"}, list, -1, errTakenDesktop},
 		{"many", ok, many, -1, errTooMany},
-		{"many edit", Shortcut{"Super+Faa", "x", "y"}, many, 0, nil},
+		{"many edit", Shortcut{"Super+a", "x", "y"}, many, 0, nil},
 	}
 	for _, c := range cases {
 		if err := CheckShortcut(c.s, c.list, c.self, taken); !errors.Is(err, c.want) {
