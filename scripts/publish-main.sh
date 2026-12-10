@@ -10,7 +10,11 @@
 #   2. When the current label's run is greater than STAMP's, the tag never
 #      moves backwards: it prints "skip: <current> is newer" (also to the
 #      step summary) and exits 0. A re-run of an old workflow run keeps its
-#      old run number, so it cannot replace a newer build.
+#      old run number, so it cannot replace a newer build. When the tag
+#      exists but its label is empty or not a main build stamp, the guard
+#      cannot decide: it prints an ::error:: and exits 1 without pushing, so
+#      a label it fails to read can never turn the guard off. (Remove such a
+#      tag by hand to publish again.)
 #   3. Tags LOCAL_IMAGE as IMAGE_REPO:<FLAVOR>-main and pushes it with
 #      scripts/push-image.sh.
 #   4. Deletes the GHCR package version of the replaced digest when it
@@ -29,7 +33,9 @@
 #
 # DRY_RUN=1 with PUBLISH_MAIN_FAKE_DIR is the test seam: docker, gh and
 # push-image become shell functions over files in that directory:
-#   current         "<digest> <version label>" of the current tag; none: no tag
+#   current         "<digest> <version label>" of the current tag; none: no tag;
+#                   no label: the image has no version label
+#   image-index     when present, .Image is an index's map keyed by platform
 #   inspect-fails   when present, reading the tag fails with a registry error
 #   new-digest      the digest the push returns; the push writes it to current
 #   raw-<hex>       the raw manifest of sha256:<hex>; none: a plain image manifest
@@ -87,11 +93,21 @@ if [ "${DRY_RUN:-}" = 1 ]; then
 					echo "ERROR: $4: not found" >&2
 					return 1
 				fi
-				local d v
+				local d v cfg
 				read -r d v <"$fake/current"
+				cfg='{"architecture":"amd64","os":"linux","config":{"Labels":{}}}'
+				if [ -n "$v" ]; then
+					cfg="$(printf '{"architecture":"amd64","os":"linux","config":{"Labels":{"%s":"%s"}}}' "$label" "$v")"
+				fi
 				case "$*" in
 					*.Manifest*) printf '{"digest":"%s"}\n' "$d" ;;
-					*.Image*) printf '{"config":{"Labels":{"%s":"%s"}}}\n' "$label" "$v" ;;
+					*.Image*)
+						if [ -e "$fake/image-index" ]; then
+							printf '{"linux/amd64":%s}\n' "$cfg"
+						else
+							printf '%s\n' "$cfg"
+						fi
+						;;
 					*) return 1 ;;
 				esac
 				;;
@@ -149,10 +165,18 @@ current_digest="" current_version=""
 for attempt in 1 2 3; do
 	if out="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' 2>&1)"; then
 		current_digest="$(jq -r '.digest // empty' <<<"$out")"
-		cfg="$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')"
-		# One image has its config at the top; an index maps each platform to one.
-		current_version="$(jq -r --arg l "$label" \
-			'[.. | objects | .Labels? // empty | objects | .[$l] // empty] | first // ""' <<<"$cfg")"
+		if ! cfg="$(docker buildx imagetools inspect "$ref" --format '{{json .Image}}')"; then
+			echo "::error::$ref: cannot read the image config of $current_digest" >&2
+			exit 1
+		fi
+		# One image gives its config itself; an index gives a map of platform
+		# to config, of which this script publishes linux/amd64 only.
+		current_version="$(jq -r --arg l "$label" '
+			if type != "object" then {}
+			elif has("config") then .
+			elif has("linux/amd64") then .["linux/amd64"]
+			else {} end
+			| ((.config // {}).Labels // {})[$l] // "" | tostring' <<<"$cfg")"
 		break
 	fi
 	if grep -qiE 'not found|manifest unknown|name unknown' <<<"$out"; then
@@ -179,7 +203,9 @@ elif [[ "$current_version" =~ $stamp_re ]]; then
 	fi
 	echo "$ref is $current_version ($current_digest)"
 else
-	echo "$ref is '$current_version', not a main build; replacing it"
+	# Fail closed: a label read wrong must not turn the guard off for good.
+	echo "::error::$ref ($current_digest) has the version label '$current_version', not a main build stamp; not replacing it. Read: $(head -c 400 <<<"$cfg")"
+	exit 1
 fi
 
 # The replaced image's manifests, read while the tag still names it.

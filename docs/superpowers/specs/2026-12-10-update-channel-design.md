@@ -137,6 +137,12 @@ push to main (not on a pull request, a manual run or a fork).
   `<flavor>-main` and read its stamp. If its run number is greater than
   this run's, skip the push and note it in the step summary. (A re-run of
   an old run keeps its old run number, so it cannot replace a newer build.)
+  When the tag exists but its label is empty or not a stamp, the guard
+  cannot decide, so the step fails with an error and pushes nothing: a
+  label read wrong must never turn the guard off. The label is read from
+  `imagetools inspect --format '{{json .Image}}'`, which gives the config
+  itself for one image and a map keyed by platform (`linux/amd64`) for an
+  index.
 - **The published image is the checked image.** The stamped image the
   checks ran on is the one pushed; nothing is rebuilt after the checks.
   The cost is the rebuild from kairos-init on in every main run, a few

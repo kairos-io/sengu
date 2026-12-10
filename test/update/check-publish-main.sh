@@ -190,7 +190,38 @@ check "old digest not in the package list: exit 0 with a warning" \
 
 d=$(fake notastamp v0.4.0)
 publish "$d" main-6-20261210-3f01840
-check "a current tag without a stamp: it pushes over it" grep -qx "push $repo:sway-main" "$d/log"
+check "a current tag without a stamp: it fails" test "$(rc "$d")" = 1
+check "a current tag without a stamp: an ::error:: with the tag, digest and label" \
+    grep -qF "::error::$repo:sway-main ($old) has the version label 'v0.4.0'" "$d/out"
+check "a current tag without a stamp: no push" bash -c "! grep -q '^push' '$d/log'"
+check "a current tag without a stamp: no delete" bash -c "! grep -q '^delete' '$d/log'"
+
+d=$(fake nolabel)
+echo "$old" >"$d/current"
+publish "$d" main-6-20261210-3f01840
+check "a current tag without a label: it fails" test "$(rc "$d")" = 1
+check "a current tag without a label: an ::error:: naming the empty label" \
+    grep -qF "::error::$repo:sway-main ($old) has the version label ''" "$d/out"
+check "a current tag without a label: no push" bash -c "! grep -q '^push' '$d/log'"
+
+d=$(fake nolabelindex)
+echo "$old" >"$d/current"
+: >"$d/image-index"
+publish "$d" main-6-20261210-3f01840
+check "an index without a label: it fails, no push" \
+    bash -c "test \"\$(cat '$d/rc')\" = 1 && ! grep -q '^push' '$d/log'"
+
+# .Image of an index is a map of platform to config: the label is read from
+# linux/amd64's, so the guard still works.
+d=$(fake idxolder main-7-20261211-2222222)
+: >"$d/image-index"
+publish "$d" main-6-20261210-3f01840
+check "an index, main-7 then main-6: says skip" grep -q 'skip: main-7-20261211-2222222 is newer' "$d/out"
+check "an index, main-7 then main-6: no push" bash -c "! grep -q '^push' '$d/log'"
+d=$(fake idxnewer main-5-20261209-1111111)
+: >"$d/image-index"
+publish "$d" main-6-20261210-3f01840
+check "an index, main-5 to main-6: it pushes" grep -qx "push $repo:sway-main" "$d/log"
 
 d=$(fake broken)
 : >"$d/inspect-fails"
