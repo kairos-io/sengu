@@ -48,6 +48,39 @@ Under **Other releases**, the page lists the other releases for your desktop. Cl
 
 > When you install an older release, Sengu stays on it. It does not offer newer releases until you install the latest release again.
 
+## Development builds
+
+Releases are the tested versions of Sengu. A development build comes from every change to the main branch of Sengu. It is not tested like a release, and it can break. Use it only to try new work. Use Releases for a computer that you need.
+
+Development builds are not available on the Trusted Boot edition.
+
+To choose development builds:
+
+1. Open **Sengu System**, then **About**.
+2. Next to **Developer options**, click **Turn on**. This changes only your own settings.
+3. Open the **Updates** page. It now shows a **Channel** section.
+4. Click **Main (development builds)**.
+5. Read the message, then click **Use development builds**. An administrator must give a password.
+
+![The Updates page on the Main channel.](../../cmd/sengu-system/testdata/updates-channel-main.png)
+
+On the Main channel, the page shows the version as a name like `main-12-20261210-3f01840`, with the words **development build**. The number after `main-` rises with each build. When a newer build is ready, the panel icon tells you, and the page says **A newer development build is ready**. Click **Install** and the name of the build, then restart, as for a release.
+
+A new development build appears only when a change to the main branch changes the image. A change to the documents does not make one. If no new build appears for some days, nothing is wrong.
+
+To go back to releases:
+
+1. Open **Sengu System**, then **Updates**.
+2. In **Channel**, click **Releases**.
+3. If the page asks **Return to releases?**, click **Install** and the release name. This release is older than the development build, but your files and settings stay. To stay on development builds, click **Stay on development builds**.
+4. Restart the computer when the installation finishes.
+
+Sengu does not install a release over a development build by itself. You must choose it.
+
+In a terminal, `sengu update channel main` and `sengu update channel releases` change the channel. `sengu update channel` shows it. `sengu upgrade` installs what the channel offers.
+
+![The Developer options row on the About page.](../../cmd/sengu-system/testdata/about-developer-options.png)
+
 ## The history
 
 Under **History**, the page lists the updates and the restarts into the previous system.
