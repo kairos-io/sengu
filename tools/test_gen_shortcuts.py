@@ -200,6 +200,17 @@ binds {
 """, niri=True)
         self.assertEqual(got, {"Super+Shift+slash", "Alt+Tab", "XF86AudioMute", "Super+Ctrl+c"})
 
+    def test_bindings_page_keys_are_prior_and_next(self):
+        got = bindings_of("""\
+binds {
+    Mod+Page_Down { focus-workspace-down; }
+    Mod+Shift+page_up { move-column-to-workspace-up; }
+    Mod+Ctrl+Prior { x; }
+}
+""", niri=True)
+        self.assertEqual(got, {"Super+Next", "Super+Shift+Prior", "Super+Ctrl+Prior"})
+        self.assertEqual(gen.canonical(["Mod4"], "Page_Up"), "Super+Prior")
+
     def test_bindings_check_stale(self):
         with tempfile.TemporaryDirectory() as d:
             for rel in ("rootfs/sway/etc/sway/config", "rootfs/i3/etc/i3/config",

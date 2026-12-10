@@ -112,6 +112,11 @@ def norm_combo(combo):
     return tuple(mods), key
 
 
+# Keysyms with two xkb names: the page's capture writes the first
+# (Prior, Next), and niri's config may spell them Page_Up and Page_Down.
+KEY_ALIASES = {"page_up": "Prior", "page_down": "Next", "prior": "Prior", "next": "Next"}
+
+
 def canonical(mods, key, niri=False):
     """Modifiers and keysym -> 'Super+Shift+q': Super, Ctrl, Alt, Shift order,
     xkb keysym spelling, a single letter in lower case."""
@@ -125,6 +130,8 @@ def canonical(mods, key, niri=False):
     out.sort(key=MOD_ORDER.index)
     if len(key) == 1:
         key = key.lower()
+    elif key.lower() in KEY_ALIASES:
+        key = KEY_ALIASES[key.lower()]
     elif niri and key.lower() in NIRI_LOWER:
         key = key.lower()
     return "+".join(out + [key])
