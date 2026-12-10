@@ -52,7 +52,7 @@ Under **Other releases**, the page lists the other releases for your desktop. Cl
 
 Releases are the tested versions of Sengu. A development build is made from the main branch of Sengu, the newest changes of the developers. It is not tested like a release, and it can break. Use it only to try new work. Use Releases for a computer that you need.
 
-Development builds are not available on the Trusted Boot edition.
+Development builds are not available on the Trusted Boot edition, on the agent image, or on a system that Sengu does not update (a system without a Sengu release file).
 
 To choose development builds:
 
@@ -65,6 +65,10 @@ To choose development builds:
 ![The Updates page on the Main channel.](../../cmd/sengu-system/testdata/updates-channel-main.png)
 
 On the Main channel, the page shows the version as a name like `main-12-20261210-3f01840`, with the words **development build**. A newer build has a larger number after `main-`. When a newer build is ready, the panel icon tells you, and the page says **A newer development build is ready**. Click **Install** and the name of the build, then restart, as for a release.
+
+Automatic updates work on the Main channel too. They install only a newer development build, never a release.
+
+If you switch the desktop on the Main channel (`sengu switch`, or **Desktop & image** in Sengu System), Sengu installs the latest release of the other desktop. The next check then offers the development build of that desktop.
 
 A new development build appears only when a change to the main branch changes the image. A change to the documents does not make one. A build takes a long time, and the changes that come in while it runs go together into the next build, so one build can contain many changes and the numbers can skip. If no new build appears for some days, nothing is wrong.
 
