@@ -4391,6 +4391,10 @@ msgstr "Aún no tienes atajos propios. Añade uno para ejecutar un comando con u
 msgid "Saving…"
 msgstr "Guardando…"
 
+#: cmd/sengu-system/page_shortcuts.go
+msgid "This desktop uses these keys. Change them to use this shortcut."
+msgstr "Este escritorio usa estas teclas. Cámbialas para usar este atajo."
+
 #: cmd/sengu-system/page_updates.go
 #, go-format
 msgid "%d app update"
@@ -5039,10 +5043,6 @@ msgstr "El nombre y el comando deben ser una sola línea."
 #: cmd/sengu-system/shortcuts.go
 msgid "You have the most shortcuts allowed (50)."
 msgstr "Ya tienes el máximo de atajos permitidos (50)."
-
-#: cmd/sengu-system/shortcuts.go
-msgid "Saved, but the desktop did not reload the shortcuts. Log out and in, or reload the desktop."
-msgstr "Guardado, pero el escritorio no recargó los atajos. Cierra la sesión y vuelve a entrar, o recarga el escritorio."
 
 #: cmd/sengu-system/shortcuts.go
 #, go-format

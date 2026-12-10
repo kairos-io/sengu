@@ -2,12 +2,12 @@ package main
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"gioui.org/io/key"
+
+	"github.com/kairos-io/sengu/pkg/shortcuts"
 )
 
 func TestComboFromKey(t *testing.T) {
@@ -62,41 +62,30 @@ func TestParseSheet(t *testing.T) {
 	}
 }
 
-func TestLoadSaveRoundTrip(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "sub", "shortcuts.tsv")
-	list := []Shortcut{{"Super+t", "Terminal", "foot"}, {"Super+Shift+grave", "Odd", `echo "a\b"; ls, x`}}
-	if err := SaveShortcuts(p, list); err != nil {
-		t.Fatal(err)
+// The Gio key table and pkg/shortcuts' keysyms are the same set, so a
+// key the page captures is one the list file loads, and back.
+func TestKeyNamesMatchTheKeysyms(t *testing.T) {
+	seen := map[string]bool{}
+	for n, v := range keyNames {
+		if !shortcuts.Keysyms[v] {
+			t.Errorf("keyNames[%q] = %q is not in shortcuts.Keysyms", n, v)
+		}
+		seen[v] = true
 	}
-	if fi, _ := os.Stat(p); fi.Mode().Perm() != 0o600 {
-		t.Errorf("mode %v", fi.Mode())
-	}
-	got, warns := LoadShortcuts(p)
-	if len(warns) != 0 || len(got) != 2 || got[1] != list[1] {
-		t.Fatalf("got %v %v", got, warns)
-	}
-	b, _ := os.ReadFile(p)
-	bad := string(b) + "no tabs here\nCtrl\tx\ty\nSuper+t\tdup\tfoot\nShift+a\tn\tc\nSuper+x\t\tfoot\nSuper+Frob\tf\tc\nSuper+T\tt\tc\nSuper+Shift\ts\tc\nSuper+F13\tf\tc\n"
-	os.WriteFile(p, []byte(bad), 0o600)
-	got, warns = LoadShortcuts(p)
-	if len(got) != 2 || len(warns) != 9 {
-		t.Fatalf("got %v, %d warnings %v", got, len(warns), warns)
-	}
-	if g, w := LoadShortcuts(filepath.Join(t.TempDir(), "none")); g != nil || w != nil {
-		t.Error("a missing file is an empty list")
-	}
-	if err := SaveShortcuts(p, []Shortcut{{"Super+t", "a\tb", "c"}}); err == nil {
-		t.Error("a tab must be refused")
+	for v := range shortcuts.Keysyms {
+		if !seen[v] {
+			t.Errorf("shortcuts.Keysyms has %q, which no Gio key makes", v)
+		}
 	}
 }
 
 func TestCheckShortcut(t *testing.T) {
 	taken := map[string]bool{"Super+Return": true}
-	list := []Shortcut{{"Super+t", "Terminal", "foot"}}
-	ok := Shortcut{"Super+y", "Mail", "mail"}
+	list := []Shortcut{{Combo: "Super+t", Name: "Terminal", Command: "foot"}}
+	ok := Shortcut{Combo: "Super+y", Name: "Mail", Command: "mail"}
 	many := make([]Shortcut, 50)
 	for i := range many {
-		many[i] = Shortcut{[]string{"Super+", "Ctrl+", "Alt+"}[i/26] + string(rune('a'+i%26)), "x", "y"}
+		many[i] = Shortcut{Combo: []string{"Super+", "Ctrl+", "Alt+"}[i/26] + string(rune('a'+i%26)), Name: "x", Command: "y"}
 	}
 	cases := []struct {
 		name string
@@ -106,124 +95,26 @@ func TestCheckShortcut(t *testing.T) {
 		want error
 	}{
 		{"ok", ok, list, -1, nil},
-		{"self", Shortcut{"Super+t", "Terminal 2", "foot"}, list, 0, nil},
-		{"nomod", Shortcut{"t", "a", "b"}, list, -1, errNeedModifier},
-		{"shift", Shortcut{"Shift+t", "a", "b"}, list, -1, errNeedModifier},
-		{"badkey", Shortcut{"Super+a b", "a", "b"}, list, -1, errBadKey},
-		{"noname", Shortcut{"Super+y", " ", "b"}, list, -1, errNoName},
-		{"longname", Shortcut{"Super+y", strings.Repeat("é", 81), "b"}, list, -1, errLongName},
-		{"nocmd", Shortcut{"Super+y", "a", ""}, list, -1, errNoCommand},
-		{"longcmd", Shortcut{"Super+y", "a", strings.Repeat("x", 1025)}, list, -1, errLongCommand},
-		{"nl", Shortcut{"Super+y", "a", "x\ny"}, list, -1, errMultiLine},
-		{"desktop", Shortcut{"Super+Return", "a", "b"}, list, -1, errTakenDesktop},
+		{"self", Shortcut{Combo: "Super+t", Name: "Terminal 2", Command: "foot"}, list, 0, nil},
+		{"nomod", Shortcut{Combo: "t", Name: "a", Command: "b"}, list, -1, errNeedModifier},
+		{"shift", Shortcut{Combo: "Shift+t", Name: "a", Command: "b"}, list, -1, errNeedModifier},
+		{"badkey", Shortcut{Combo: "Super+a b", Name: "a", Command: "b"}, list, -1, errBadKey},
+		{"noname", Shortcut{Combo: "Super+y", Name: " ", Command: "b"}, list, -1, errNoName},
+		{"longname", Shortcut{Combo: "Super+y", Name: strings.Repeat("é", 81), Command: "b"}, list, -1, errLongName},
+		{"nocmd", Shortcut{Combo: "Super+y", Name: "a", Command: ""}, list, -1, errNoCommand},
+		{"longcmd", Shortcut{Combo: "Super+y", Name: "a", Command: strings.Repeat("x", 1025)}, list, -1, errLongCommand},
+		{"nl", Shortcut{Combo: "Super+y", Name: "a", Command: "x\ny"}, list, -1, errMultiLine},
+		{"desktop", Shortcut{Combo: "Super+Return", Name: "a", Command: "b"}, list, -1, errTakenDesktop},
 		{"many", ok, many, -1, errTooMany},
-		{"many edit", Shortcut{"Super+a", "x", "y"}, many, 0, nil},
+		{"many edit", Shortcut{Combo: "Super+a", Name: "x", Command: "y"}, many, 0, nil},
 	}
 	for _, c := range cases {
 		if err := CheckShortcut(c.s, c.list, c.self, taken); !errors.Is(err, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, err, c.want)
 		}
 	}
-	err := CheckShortcut(Shortcut{"Super+t", "a", "b"}, list, -1, taken)
+	err := CheckShortcut(Shortcut{Combo: "Super+t", Name: "a", Command: "b"}, list, -1, taken)
 	if err == nil || !strings.Contains(err.Error(), "Terminal") {
 		t.Errorf("duplicate: %v", err)
-	}
-}
-
-func TestLoadTaken(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "bindings.txt")
-	os.WriteFile(p, []byte("# h\n\nSuper+Return\nAlt+grave\n"), 0o644)
-	m := LoadTaken(p)
-	if len(m) != 2 || !m["Alt+grave"] {
-		t.Errorf("%v", m)
-	}
-	if m := LoadTaken(p + "x"); m == nil || len(m) != 0 {
-		t.Errorf("%v", m)
-	}
-}
-
-var testList = []Shortcut{
-	{"Super+Shift+t", "Odd", `echo "a\b"; ls, x`},
-	{"Super+grave", "Grave", "foot"},
-	{"Ctrl+Alt+Delete", "Del", "lock"},
-}
-
-func TestDesktopFileSway(t *testing.T) {
-	p, c, ok := DesktopFile("sway", testList)
-	want := "# Written by Sengu System from ~/.config/sengu/shortcuts.tsv. Do not edit.\n" +
-		`bindsym Mod4+Shift+t exec "echo \"a\\b\"; ls, x"` + "\n" +
-		`bindsym Mod4+grave exec "foot"` + "\n" +
-		`bindsym Ctrl+Mod1+Delete exec "lock"` + "\n"
-	if !ok || p != ".config/sway/sengu-shortcuts.conf" || c != want {
-		t.Errorf("%v %q\n%s", ok, p, c)
-	}
-}
-
-func TestDesktopFileI3(t *testing.T) {
-	p, c, ok := DesktopFile("i3", testList[:1])
-	want := "# Written by Sengu System from ~/.config/sengu/shortcuts.tsv. Do not edit.\n" +
-		`bindsym Mod4+Shift+t exec --no-startup-id "echo \"a\\b\"; ls, x"` + "\n"
-	if !ok || p != ".config/i3/sengu-shortcuts.conf" || c != want {
-		t.Errorf("%v %q\n%s", ok, p, c)
-	}
-}
-
-func TestDesktopFileNiri(t *testing.T) {
-	p, c, ok := DesktopFile("niri", testList)
-	want := "// Written by Sengu System from ~/.config/sengu/shortcuts.tsv. Do not edit.\n" +
-		"binds {\n" +
-		`    Super+Shift+T { spawn "sh" "-c" "echo \"a\\b\"; ls, x"; }` + "\n" +
-		`    Super+grave { spawn "sh" "-c" "foot"; }` + "\n" +
-		`    Ctrl+Alt+Delete { spawn "sh" "-c" "lock"; }` + "\n" +
-		"}\n"
-	if !ok || p != ".config/niri/sengu-shortcuts.kdl" || c != want {
-		t.Errorf("%v %q\n%s", ok, p, c)
-	}
-}
-
-func TestDesktopFileCosmic(t *testing.T) {
-	for _, f := range []string{"cosmic", "agent", ""} {
-		if _, _, ok := DesktopFile(f, testList); ok {
-			t.Errorf("%q must have no file", f)
-		}
-	}
-}
-
-func TestApplyShortcuts(t *testing.T) {
-	for flavor, want := range map[string]string{"sway": "swaymsg reload", "i3": "i3-msg reload", "niri": ""} {
-		home := t.TempDir()
-		var calls []string
-		run := func(n string, a ...string) error {
-			calls = append(calls, strings.Join(append([]string{n}, a...), " "))
-			return nil
-		}
-		if err := ApplyShortcuts(home, flavor, testList, run); err != nil {
-			t.Fatal(err)
-		}
-		if got := strings.Join(calls, ";"); got != want {
-			t.Errorf("%s: ran %q, want %q", flavor, got, want)
-		}
-		p, c, _ := DesktopFile(flavor, testList)
-		if b, _ := os.ReadFile(filepath.Join(home, p)); string(b) != c {
-			t.Errorf("%s: file %q", flavor, b)
-		}
-	}
-	home := t.TempDir()
-	err := ApplyShortcuts(home, "sway", testList, func(string, ...string) error { return errors.New("no sway") })
-	if !errors.Is(err, errReload) {
-		t.Errorf("err %v", err)
-	}
-	if _, e := os.Stat(filepath.Join(home, ".config/sway/sengu-shortcuts.conf")); e != nil {
-		t.Error("file must stay")
-	}
-	if err := ApplyShortcuts(home, "i3", nil, func(string, ...string) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(home, ".config/i3/sengu-shortcuts.conf"))
-	if strings.Count(string(b), "\n") != 1 || !strings.HasPrefix(string(b), "# Written") {
-		t.Errorf("empty list file: %q", b)
-	}
-	if err := ApplyShortcuts(home, "cosmic", testList, nil); err != nil {
-		t.Errorf("cosmic: %v", err)
 	}
 }

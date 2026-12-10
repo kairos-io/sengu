@@ -4391,6 +4391,10 @@ msgstr "Non hai ancora scorciatoie tue. Aggiungine una per eseguire un comando c
 msgid "Saving…"
 msgstr "Salvataggio…"
 
+#: cmd/sengu-system/page_shortcuts.go
+msgid "This desktop uses these keys. Change them to use this shortcut."
+msgstr "Questo desktop usa questi tasti. Cambiali per usare questa scorciatoia."
+
 #: cmd/sengu-system/page_updates.go
 #, go-format
 msgid "%d app update"
@@ -5039,10 +5043,6 @@ msgstr "Il nome e il comando devono stare su una riga."
 #: cmd/sengu-system/shortcuts.go
 msgid "You have the most shortcuts allowed (50)."
 msgstr "Hai già il massimo di scorciatoie consentite (50)."
-
-#: cmd/sengu-system/shortcuts.go
-msgid "Saved, but the desktop did not reload the shortcuts. Log out and in, or reload the desktop."
-msgstr "Salvato, ma il desktop non ha ricaricato le scorciatoie. Esci e rientra, o ricarica il desktop."
 
 #: cmd/sengu-system/shortcuts.go
 #, go-format

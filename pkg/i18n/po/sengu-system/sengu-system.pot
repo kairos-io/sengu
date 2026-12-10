@@ -4380,6 +4380,10 @@ msgstr ""
 msgid "Saving…"
 msgstr ""
 
+#: cmd/sengu-system/page_shortcuts.go
+msgid "This desktop uses these keys. Change them to use this shortcut."
+msgstr ""
+
 #: cmd/sengu-system/page_updates.go
 #, go-format
 msgid "%d app update"
@@ -5027,10 +5031,6 @@ msgstr ""
 
 #: cmd/sengu-system/shortcuts.go
 msgid "You have the most shortcuts allowed (50)."
-msgstr ""
-
-#: cmd/sengu-system/shortcuts.go
-msgid "Saved, but the desktop did not reload the shortcuts. Log out and in, or reload the desktop."
 msgstr ""
 
 #: cmd/sengu-system/shortcuts.go

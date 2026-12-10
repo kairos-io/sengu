@@ -10,6 +10,8 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+
+	"github.com/kairos-io/sengu/pkg/shortcuts"
 )
 
 // testSheet is a sheet in the form tools/gen-shortcuts.py writes.
@@ -75,7 +77,7 @@ func shortcutsUI(t *testing.T, flavor string, list []Shortcut) (*UI, *shortcutsP
 		t.Fatal(err)
 	}
 	if list != nil {
-		if err := SaveShortcuts(shortcutsListPath(), list); err != nil {
+		if err := shortcuts.SaveShortcuts(shortcutsListPath(), list); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -251,7 +253,7 @@ func TestShortcutsAddSavesAndWritesTheDesktopFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(conf), `bindsym Mod4+Ctrl+e exec "notify-send \"a \\ b\""`) {
+	if !strings.Contains(string(conf), "bindsym Mod4+Ctrl+e exec sengu shortcut run Super+Ctrl+e\n") || strings.Contains(string(conf), "notify-send") {
 		t.Errorf("sway file:\n%s", conf)
 	}
 	if got := strings.Join(rl.calls(), ","); got != "swaymsg reload" {
@@ -274,8 +276,68 @@ func TestShortcutsAddSavesAndWritesTheDesktopFile(t *testing.T) {
 	})
 }
 
+func TestShortcutsShownSyncsAndMarksTakenKeys(t *testing.T) {
+	// Super+d was free on the desktop the user left; this one binds it.
+	list := []Shortcut{{Combo: "Super+d", Name: "Notes", Command: "notes"}, {Combo: "Super+Shift+t", Name: "Terminal", Command: "foot"}}
+	u, p, rl, home := shortcutsUI(t, "niri", list)
+	kdl, err := os.ReadFile(filepath.Join(home, ".config/niri/sengu-shortcuts.kdl"))
+	if err != nil {
+		t.Fatal("the page did not write the missing niri file: ", err)
+	}
+	if strings.Contains(string(kdl), "Super+d") || !strings.Contains(string(kdl), `"run" "Super+Shift+t"`) {
+		t.Errorf("niri file:\n%s", kdl)
+	}
+	if got := rl.calls(); len(got) != 0 {
+		t.Errorf("niri ran %v", got)
+	}
+	u.mu.Lock()
+	taken, n := p.taken["Super+d"], len(p.mine)
+	u.mu.Unlock()
+	if !taken || n != 2 {
+		t.Fatalf("the taken shortcut is not kept and marked: %v %d", taken, n)
+	}
+	if takenRowMessage() != "This desktop uses these keys. Change them to use this shortcut." {
+		t.Error(takenRowMessage())
+	}
+	u.Layout(gtxOf(1100, 720)) // draws the warning
+	// Change asks for other keys: its own are taken.
+	clickPage(u, &p.clicksFor("Super+d").change)
+	waitQuestion(t, u, "Change the shortcut")
+	if keyMsg, _, _, ok := p.check(p.form); ok || keyMsg != "Used by the desktop: Launch an application" {
+		t.Errorf("change of a taken shortcut: %q %v", keyMsg, ok)
+	}
+}
+
+func TestShortcutsShownReloadsOnlyWhenTheFileChanges(t *testing.T) {
+	list := []Shortcut{{Combo: "Super+Shift+t", Name: "Terminal", Command: "foot"}}
+	u, p, rl, home := shortcutsUI(t, "sway", list)
+	if got := strings.Join(rl.calls(), ","); got != "swaymsg reload" {
+		t.Fatalf("first show ran %q", got)
+	}
+	again := func() {
+		u.mu.Lock()
+		p.loaded = false
+		u.mu.Unlock()
+		p.Shown()
+		eventually(t, "the page's reads", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return p.loaded })
+	}
+	again()
+	if got := len(rl.calls()); got != 1 {
+		t.Errorf("a current file reloaded sway: %v", rl.calls())
+	}
+	// A stale file, as an older Sengu wrote it.
+	conf := filepath.Join(home, ".config/sway/sengu-shortcuts.conf")
+	if err := os.WriteFile(conf, []byte("bindsym Mod4+Shift+t exec \"foot\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	again()
+	if got := len(rl.calls()); got != 2 {
+		t.Errorf("a stale file was not written again: %v", rl.calls())
+	}
+}
+
 func TestShortcutsRemoveAsksFirst(t *testing.T) {
-	list := []Shortcut{{"Super+Shift+t", "Terminal", "foot"}, {"Super+Ctrl+e", "Files", "nautilus"}}
+	list := []Shortcut{{Combo: "Super+Shift+t", Name: "Terminal", Command: "foot"}, {Combo: "Super+Ctrl+e", Name: "Files", Command: "nautilus"}}
 	u, p, _, home := shortcutsUI(t, "i3", list)
 	u.Layout(gtxOf(1100, 720))
 	clickPage(u, &p.clicksFor("Super+Shift+t").remove)
@@ -291,12 +353,12 @@ func TestShortcutsRemoveAsksFirst(t *testing.T) {
 	q = waitQuestion(t, u, "Remove Terminal?")
 	u.pick(q, 1)
 	eventually(t, "the removal", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return !p.working && len(p.mine) == 1 })
-	got, _ := LoadShortcuts(shortcutsListPath())
+	got, _ := shortcuts.LoadShortcuts(shortcutsListPath())
 	if len(got) != 1 || got[0].Name != "Files" {
 		t.Errorf("list %+v", got)
 	}
 	conf, _ := os.ReadFile(filepath.Join(home, ".config/i3/sengu-shortcuts.conf"))
-	if strings.Contains(string(conf), "foot") || !strings.Contains(string(conf), "nautilus") {
+	if strings.Contains(string(conf), "Super+Shift+t") || !strings.Contains(string(conf), "run Super+Ctrl+e") {
 		t.Errorf("i3 file:\n%s", conf)
 	}
 }
@@ -304,7 +366,7 @@ func TestShortcutsRemoveAsksFirst(t *testing.T) {
 func TestShortcutsReloadFailureSaysSaved(t *testing.T) {
 	u, p, rl, home := shortcutsUI(t, "sway", nil)
 	rl.err = errors.New("swaymsg: unable to connect to sway")
-	p.save([]Shortcut{{"Super+Shift+t", "Terminal", "foot"}})
+	p.save([]Shortcut{{Combo: "Super+Shift+t", Name: "Terminal", Command: "foot"}})
 	eventually(t, "the save", func() bool { u.mu.Lock(); defer u.mu.Unlock(); return !p.working })
 	u.mu.Lock()
 	note, bad, n := p.note, p.bad, len(p.mine)

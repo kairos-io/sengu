@@ -8,8 +8,8 @@ import (
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/io/event"
@@ -22,6 +22,7 @@ import (
 	"github.com/kairos-io/sengu/pkg/guikit"
 	"github.com/kairos-io/sengu/pkg/i18n"
 	"github.com/kairos-io/sengu/pkg/isorelease"
+	"github.com/kairos-io/sengu/pkg/shortcuts"
 )
 
 func init() { pageMakers[PageShortcuts] = func(u *UI) pageView { return newShortcutsPage(u) } }
@@ -55,14 +56,7 @@ func runReload(name string, args ...string) error {
 }
 
 // shortcutsListPath is the user's list: $XDG_CONFIG_HOME/sengu/shortcuts.tsv.
-func shortcutsListPath() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".config")
-	}
-	return filepath.Join(dir, "sengu", "shortcuts.tsv")
-}
+func shortcutsListPath() string { return shortcuts.ListPath() }
 
 // flavorCosmic is COSMIC's flavor: its own editor keeps the user's keys.
 const flavorCosmic = "cosmic"
@@ -70,7 +64,7 @@ const flavorCosmic = "cosmic"
 // shortcutsEditable says whether the user's own shortcuts can be kept on
 // flavor (it has an include file).
 func shortcutsEditable(flavor string) bool {
-	_, _, ok := DesktopFile(flavor, nil)
+	_, _, ok := shortcuts.DesktopFile(flavor, nil)
 	return ok
 }
 
@@ -127,7 +121,7 @@ func sheetCombos(keys string) []string {
 			}
 		}
 		var c []string
-		for _, m := range modOrder {
+		for _, m := range shortcuts.ModOrder {
 			if mods[m] {
 				c = append(c, m)
 			}
@@ -202,6 +196,9 @@ type shortcutsPage struct {
 	rows   map[string]*scClicks
 	// form is the open Add or Change dialog's state, for the tests.
 	form *scForm
+	// syncMu keeps one write of the desktop's file at a time: the sync
+	// when the page shows and a save.
+	syncMu sync.Mutex
 
 	// Guarded by u.mu.
 	loaded   bool
@@ -222,9 +219,13 @@ func newShortcutsPage(u *UI) *shortcutsPage {
 
 func (p *shortcutsPage) Footer() (leading, trailing []guikit.Action) { return nil, nil }
 
-// Shown reads the sheet, the desktop's bindings and the user's list.
+// Shown reads the sheet, the desktop's bindings and the user's list, then
+// writes the desktop's file again when it is missing or stale (a change of
+// desktop, a hand edit), leaving out the shortcuts whose keys the desktop
+// now uses.
 func (p *shortcutsPage) Shown() {
 	u := p.u
+	flavor, home := u.sys.Release.Flavor, p.home()
 	u.async(func() {
 		var sheet []SheetRow
 		sheetErr := ""
@@ -237,11 +238,16 @@ func (p *shortcutsPage) Shown() {
 				sheetErr = i18n.Tf("Could not read the list of shortcuts: %s", err)
 			}
 		}
-		taken := LoadTaken(shortcutBindingsPath)
-		mine, warns := LoadShortcuts(shortcutsListPath())
+		taken := shortcuts.LoadTaken(shortcutBindingsPath)
+		mine, warns := shortcuts.LoadShortcuts(shortcutsListPath())
 		for _, w := range warns {
 			log.Printf("shortcuts: %s", w)
 		}
+		p.syncMu.Lock()
+		if _, err := shortcuts.Sync(home, flavor, mine, taken, shortcutRun); err != nil {
+			log.Printf("shortcuts: %v", err)
+		}
+		p.syncMu.Unlock()
 		u.mu.Lock()
 		p.loaded, p.sheet, p.sheetErr, p.taken, p.mine = true, sheet, sheetErr, taken, mine
 		u.mu.Unlock()
@@ -300,7 +306,7 @@ func (p *shortcutsPage) Update(gtx layout.Context) {
 	if !shortcutsEditable(flavor) || !sn.loaded {
 		return
 	}
-	if p.add.Clicked(gtx) && !sn.working && len(sn.mine) < maxShortcutCount {
+	if p.add.Clicked(gtx) && !sn.working && len(sn.mine) < shortcuts.MaxCount {
 		p.openForm(-1, Shortcut{})
 	}
 	for i, s := range sn.mine {
@@ -337,9 +343,14 @@ func (p *shortcutsPage) save(list []Shortcut) {
 	p.working, p.note, p.bad = true, "", false
 	u.mu.Unlock()
 	flavor, home := u.sys.Release.Flavor, p.home()
+	u.mu.Lock()
+	taken := p.taken
+	u.mu.Unlock()
 	u.async(func() {
 		note, bad := "", false
-		if err := SaveShortcuts(shortcutsListPath(), list); err != nil {
+		p.syncMu.Lock()
+		defer p.syncMu.Unlock()
+		if err := shortcuts.SaveShortcuts(shortcutsListPath(), list); err != nil {
 			u.mu.Lock()
 			p.working, p.note, p.bad = false, i18n.Tf("Could not save your shortcuts: %s", err), true
 			u.mu.Unlock()
@@ -350,9 +361,9 @@ func (p *shortcutsPage) save(list []Shortcut) {
 			runErr = shortcutRun(name, args...)
 			return runErr
 		}
-		if err := ApplyShortcuts(home, flavor, list, run); err != nil {
+		if _, err := shortcuts.Sync(home, flavor, list, taken, run); err != nil {
 			bad = true
-			if errors.Is(err, errReload) && runErr != nil {
+			if errors.Is(err, shortcuts.ErrReload) && runErr != nil {
 				note = i18n.Tf("Saved. The desktop did not reload its config: %s", runErr)
 			} else {
 				note = i18n.Tf("Saved, but the desktop's file could not be written: %s", err)
@@ -689,16 +700,20 @@ func (p *shortcutsPage) mineSection(sn scSnap) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		var c col
 		c.add(u.section(i18n.T("Your shortcuts"), guikit.Action{Click: &p.add, Kind: guikit.ButtonSecondary,
-			Label: i18n.T("Add shortcut…"), Disabled: sn.working || len(sn.mine) >= maxShortcutCount}))
+			Label: i18n.T("Add shortcut…"), Disabled: sn.working || len(sn.mine) >= shortcuts.MaxCount}))
 		c.gap(10)
 		var rows []layout.Widget
 		for _, s := range sn.mine {
 			k := p.clicksFor(s.Combo)
 			combo := s.Combo
-			rows = append(rows, u.actionRow("shortcut:"+s.Combo, s.Name, s.Command,
+			row := u.actionRow("shortcut:"+s.Combo, s.Name, s.Command,
 				func(gtx layout.Context) layout.Dimensions { return u.KeyCaps(gtx, comboKeys(combo)) },
 				guikit.Action{Click: &k.change, Kind: guikit.ButtonSecondary, Label: i18n.T("Change…"), Disabled: sn.working},
-				guikit.Action{Click: &k.remove, Kind: guikit.ButtonDanger, Label: i18n.T("Remove"), Disabled: sn.working}))
+				guikit.Action{Click: &k.remove, Kind: guikit.ButtonDanger, Label: i18n.T("Remove"), Disabled: sn.working})
+			if sn.taken[s.Combo] {
+				row = p.takenRow(row)
+			}
+			rows = append(rows, row)
 		}
 		if len(rows) == 0 {
 			rows = append(rows, u.note(i18n.T("You have no shortcuts of your own yet. Add one to run a command with a key.")))
@@ -715,10 +730,38 @@ func (p *shortcutsPage) mineSection(sn scSnap) layout.Widget {
 				c.add(u.dim(sn.note))
 			}
 		}
-		if len(sn.mine) >= maxShortcutCount {
+		if len(sn.mine) >= shortcuts.MaxCount {
 			c.gap(8)
 			c.add(u.dim(errTooMany.Error()))
 		}
 		return c.layout(gtx)
 	}
+}
+
+// takenRow is a shortcut's row with a warning under it: the desktop now
+// binds its keys (after a change of desktop), so it is not in the
+// desktop's file until the user gives it other keys.
+func (p *shortcutsPage) takenRow(row layout.Widget) layout.Widget {
+	u := p.u
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(row),
+			layout.Rigid(layout.Spacer{Height: 6}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				pc := u.Colors()
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return guikit.WarnIcon(gtx, 16, pc.Warning) }),
+					layout.Rigid(layout.Spacer{Width: 8}.Layout),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return u.LabelLines(gtx, guikit.StSmall, pc.Warning, 1.4, takenRowMessage())
+					}),
+				)
+			}),
+		)
+	}
+}
+
+// takenRowMessage is the warning of a shortcut whose keys the desktop uses.
+func takenRowMessage() string {
+	return i18n.T("This desktop uses these keys. Change them to use this shortcut.")
 }
