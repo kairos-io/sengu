@@ -144,6 +144,12 @@ msgstr "Sengu %s è aggiornato"
 #: cmd/sengu/menu.go
 #: cmd/sengu/trayapp.go
 #, go-format
+msgid "Development build %s is available"
+msgstr "La build di sviluppo %s è disponibile"
+
+#: cmd/sengu/menu.go
+#: cmd/sengu/trayapp.go
+#, go-format
 msgid "Sengu %s is available"
 msgstr "È disponibile Sengu %s"
 

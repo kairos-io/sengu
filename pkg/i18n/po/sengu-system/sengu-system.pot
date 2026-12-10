@@ -2061,6 +2061,10 @@ msgid "On. Once a day a new release of this desktop is downloaded and installed 
 msgstr ""
 
 #: cmd/sengu-system/model.go
+msgid "On. Once a day a new version of this desktop is downloaded and installed in the background. It starts at the next restart; nothing restarts by itself."
+msgstr ""
+
+#: cmd/sengu-system/model.go
 msgid "Off. New releases are announced, and you install them."
 msgstr ""
 

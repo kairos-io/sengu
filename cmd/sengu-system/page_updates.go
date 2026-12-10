@@ -137,6 +137,7 @@ func (p *updatesPage) loadAuto() {
 func (p *updatesPage) autoInputLocked() autoInput {
 	in := p.auto
 	in.Admin, in.Now = p.u.sys.Admin, p.u.now()
+	in.Main = p.u.st.Channel == channelMain
 	return in
 }
 

@@ -41,6 +41,10 @@ func statusLine(st Status) string {
 		}
 		return i18n.Tf("Sengu %s is up to date", st.Installed)
 	case StateUpdateAvailable:
+		if st.Channel == string(ChannelMain) {
+			// A stamp, not a release: say what it is.
+			return i18n.Tf("Development build %s is available", st.Latest)
+		}
 		return i18n.Tf("Sengu %s is available", st.Latest)
 	case StateInspecting:
 		return i18n.T("Checking the image…")
@@ -94,7 +98,13 @@ func BuildMenu(st Status, releases []Latest, flavor, line string) []MenuItem {
 
 	// A pinned system reports up-to-date, but "latest" is still worth a click:
 	// it is how a user leaves the pin.
-	if st.Latest != "" && (st.Pin != "" || Newer(st.Latest, st.Installed)) {
+	// On Main, Latest is a stamp that Newer cannot read: the daemon's state
+	// says whether it is an update.
+	newer := Newer(st.Latest, st.Installed)
+	if st.Channel == string(ChannelMain) {
+		newer = st.State == StateUpdateAvailable
+	}
+	if st.Latest != "" && (st.Pin != "" || newer) {
 		label := i18n.Tf("Install %s", st.Latest)
 		if st.Pin != "" {
 			label = i18n.Tf("Install latest (%s)", st.Latest)

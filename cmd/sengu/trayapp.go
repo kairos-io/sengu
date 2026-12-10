@@ -348,7 +348,15 @@ func announce(c daemonClient, rel Release, st Status, noIcon bool, notify func(s
 	if st.State != StateUpdateAvailable || st.Latest == "" || alreadyNotified(st.Latest) {
 		return nil
 	}
-	ref, err := ReleaseRef(rel, rel.Flavor, st.Latest)
+	main := st.Channel == string(ChannelMain)
+	var ref ImageRef
+	var err error
+	if main {
+		// Latest is a stamp, not a release tag: install from <flavor>-main.
+		ref, err = ParseRef(rel.MainImage())
+	} else {
+		ref, err = ReleaseRef(rel, rel.Flavor, st.Latest)
+	}
 	if err != nil {
 		return err
 	}
@@ -368,7 +376,11 @@ func announce(c daemonClient, rel Release, st Status, noIcon bool, notify func(s
 	if noIcon {
 		body = i18n.Tf("You are on %s. Run `sengu upgrade` in a terminal to install it.", installed)
 	}
-	if err := notify(i18n.Tf("Sengu %s is available", st.Latest), body); err != nil {
+	title := i18n.Tf("Sengu %s is available", st.Latest)
+	if main {
+		title = i18n.Tf("Development build %s is available", st.Latest)
+	}
+	if err := notify(title, body); err != nil {
 		return err
 	}
 	if err := markNotified(st.Latest); err != nil {

@@ -704,3 +704,40 @@ func TestTrayRollbackWithoutTheService(t *testing.T) {
 		t.Fatalf("notes %q", n)
 	}
 }
+
+const mainStamp = "main-6-20261210-3f01840"
+
+func TestTrayMainUpdateLine(t *testing.T) {
+	st := Status{State: StateUpdateAvailable, Channel: "main", Installed: "main-5-20261209-aaaaaaa", Latest: mainStamp}
+	if got, want := statusLine(st), "Development build "+mainStamp+" is available"; got != want {
+		t.Fatalf("status line %q, want %q", got, want)
+	}
+	// A stamp is not a release tag: the menu still offers the install, and
+	// the release list never names it.
+	it, ok := find(BuildMenu(st, nil, "sway", gpuFull), "install-latest")
+	if !ok || it.Label != "Install "+mainStamp || !it.Enabled {
+		t.Fatalf("install-latest %+v (found %v)", it, ok)
+	}
+	st.State = StateUpToDate
+	if _, ok := find(BuildMenu(st, nil, "sway", gpuFull), "install-latest"); ok {
+		t.Fatal("an up-to-date Main build is offered an install")
+	}
+}
+
+func TestTrayMainAnnouncesAndInspectsTheMainImage(t *testing.T) {
+	f := &trayFake{
+		st:         Status{State: StateIdle, Channel: "main", Installed: "main-5-20261209-aaaaaaa"},
+		afterCheck: &Status{State: StateUpdateAvailable, Channel: "main", Installed: "main-5-20261209-aaaaaaa", Latest: mainStamp},
+	}
+	h := startTray(t, dialFake(f), time.Millisecond, 5*time.Millisecond)
+	h.ui.waitView(t, "the update", func(v trayView) bool { return v.Icon == "update" })
+	for len(h.notified()) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	if n := h.notified()[0]; !strings.Contains(n, "Development build "+mainStamp+" is available") {
+		t.Fatalf("notification %q", n)
+	}
+	if f.count("Inspect ghcr.io/kairos-io/sengu:sway-main") != 1 {
+		t.Fatalf("calls %v: Main must inspect <flavor>-main, never a tag built from the stamp", f.calls)
+	}
+}

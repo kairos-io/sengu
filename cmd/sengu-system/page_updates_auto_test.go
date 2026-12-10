@@ -29,6 +29,8 @@ func TestAutoViewStates(t *testing.T) {
 			[]string{"Last run 2 hours ago: Not now: the connection is metered."}, "Turn off", true},
 		{"on, failed", autoInput{Admin: true, Loaded: true, Auto: AutoStatus{Enabled: true, LastTime: ago, LastResult: "failed", LastDetail: "Could not check for updates: offline"}},
 			[]string{"failed. Could not check for updates: offline"}, "Turn off", true},
+		{"on, main", autoInput{Admin: true, Loaded: true, Main: true, Auto: AutoStatus{Enabled: true}},
+			[]string{"a new version of this desktop"}, "Turn off", true},
 		{"broken", autoInput{Admin: true, Loaded: true, Auto: AutoStatus{Broken: "yaml: bad"}},
 			[]string{"cannot be read", "yaml: bad"}, "Turn on", true},
 		{"not an admin", autoInput{Loaded: true, Auto: AutoStatus{Enabled: true}},

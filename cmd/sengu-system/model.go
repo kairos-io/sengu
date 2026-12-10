@@ -610,9 +610,11 @@ func noVersionPhrase(result string) string {
 // drawn from.
 type autoInput struct {
 	Admin, Loaded bool
-	Err           string
-	Auto          AutoStatus
-	Now           time.Time
+	// Main is set on the Main channel, where the build is not a release.
+	Main bool
+	Err  string
+	Auto AutoStatus
+	Now  time.Time
 }
 
 // autoView is the section: the setting's line, the button, and the last
@@ -637,6 +639,9 @@ func autoViewOf(in autoInput) autoView {
 		v.Toggle = i18n.T("Turn on")
 	case a.Enabled:
 		v.Sub = i18n.T("On. Once a day a new release of this desktop is downloaded and installed in the background. It starts at the next restart; nothing restarts by itself.")
+		if in.Main {
+			v.Sub = i18n.T("On. Once a day a new version of this desktop is downloaded and installed in the background. It starts at the next restart; nothing restarts by itself.")
+		}
 		v.Toggle = i18n.T("Turn off")
 	default:
 		v.Sub = i18n.T("Off. New releases are announced, and you install them.")
