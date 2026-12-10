@@ -259,3 +259,87 @@ func TestCLIStatusReleasesOnMainBuild(t *testing.T) {
 		t.Fatalf("%d %q", code, out)
 	}
 }
+
+// A pull that finds the reviewed digest gone is ErrMainMoved, not a failed
+// write: no reboot-pending, no marker, and a Check offers the new build.
+// Any other failure, or a "not found" while the tag still points at the
+// reviewed digest, keeps the failed-install path.
+func TestApplyMainPullNotFound(t *testing.T) {
+	ref := ghcrRepo + ":" + isorelease.MainTag("sway")
+	notFound := "Error: GET https://ghcr.io/v2/kairos-io/sengu/manifests/sha256:" + hex64 + ": MANIFEST_UNKNOWN: manifest unknown"
+	for _, c := range []struct {
+		name  string
+		line  string
+		move  bool
+		moved bool
+	}{
+		{"manifest unknown, tag moved", notFound, true, true},
+		{"other failure, tag moved", "after-upgrade hook failed: exit status 1", true, false},
+		{"manifest unknown, tag unchanged", notFound, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reg, reviewed := mainEnv(t, stamp5, ChannelMain, stamp7)
+			b := &fakeBackend{lines: []string{"pulling", c.line}, err: errors.New("kairos-agent upgrade: exit status 1")}
+			if c.move {
+				b.during = func() { publishMain(t, reg, stamp8) }
+			}
+			d := NewDaemon(b)
+			checked(t, d)
+			if err := d.Apply(context.Background(), ref, reviewed, false); err != nil {
+				t.Fatal(err)
+			}
+			if !c.moved {
+				st := waitState(t, d, StateRebootPending)
+				d.wg.Wait()
+				if st.Pending != pendingFailed {
+					t.Fatalf("status %+v, want the failed-install path", st)
+				}
+				if _, ok := readRebootMarker(); !ok {
+					t.Fatal("the marker is gone after a failure that may have written a slot")
+				}
+				return
+			}
+			eventually(t, "the check after the move", func() bool {
+				st := d.Status()
+				return st.State == StateUpdateAvailable && st.Latest == stamp8
+			})
+			d.wg.Wait()
+			if _, ok := readRebootMarker(); ok {
+				t.Fatal("the marker stayed although nothing was written")
+			}
+			// Nothing is pending: the new build installs at once.
+			if err := d.Apply(context.Background(), ref, reg.digest(t, isorelease.MainTag("sway")), false); err != nil {
+				t.Fatalf("second Apply: %v", err)
+			}
+			d.wg.Wait()
+		})
+	}
+}
+
+// digest is the digest tag points at on reg.
+func (r *fakeReg) digest(t *testing.T, tag string) string {
+	t.Helper()
+	doc, ok := r.docs["sengu/manifests/"+tag]
+	if !ok {
+		t.Fatalf("no %s", tag)
+	}
+	return digestOf(doc.body)
+}
+
+func TestPullNotFound(t *testing.T) {
+	for _, c := range []struct {
+		err   string
+		lines []string
+		want  bool
+	}{
+		{"exit status 1", []string{"x", "MANIFEST_UNKNOWN: manifest unknown"}, true},
+		{"GET ...: unexpected status code 404 Not Found", nil, true},
+		{"exit status 1", []string{"BLOB_UNKNOWN: blob unknown to registry"}, true},
+		{"exit status 1", []string{"no space left on device"}, false},
+		{"exit status 1", []string{"file not found"}, false},
+	} {
+		if got := pullNotFound(errors.New(c.err), c.lines); got != c.want {
+			t.Errorf("%q %q: %v", c.err, c.lines, got)
+		}
+	}
+}

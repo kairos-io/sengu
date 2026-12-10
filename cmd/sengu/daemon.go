@@ -730,6 +730,60 @@ func (d *Daemon) isMainRef(r ImageRef) bool {
 	return d.managed && r.Digest == "" && r.Repo() == d.rel.ImageRepo && r.Tag == isorelease.MainTag(d.rel.Flavor)
 }
 
+// lineTail keeps the last lines of kairos-agent's output.
+type lineTail struct {
+	mu sync.Mutex
+	l  []string
+}
+
+const lineTailMax = 50
+
+func (t *lineTail) add(line string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.l = append(t.l, line)
+	if len(t.l) > lineTailMax {
+		t.l = t.l[len(t.l)-lineTailMax:]
+	}
+}
+
+func (t *lineTail) lines() []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]string(nil), t.l...)
+}
+
+// pullNotFoundMarks are what a registry's "not found" looks like in
+// kairos-agent's output. It pulls through go-containerregistry, whose
+// errors carry the registry's error code (MANIFEST_UNKNOWN for a deleted
+// digest, BLOB_UNKNOWN for a layer, NAME_UNKNOWN for the repository) or,
+// with no error body, "unexpected status code 404".
+var pullNotFoundMarks = []string{"MANIFEST_UNKNOWN", "BLOB_UNKNOWN", "NAME_UNKNOWN", "manifest unknown", "blob unknown", "unexpected status code 404"}
+
+// pullNotFound says whether a failed upgrade's error or output says the
+// registry did not find the image.
+func pullNotFound(err error, lines []string) bool {
+	for _, s := range append(lines, err.Error()) {
+		for _, m := range pullNotFoundMarks {
+			if strings.Contains(s, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// mainGone resolves the Main image again after a failed pull: true when
+// the tag is gone or points at another digest than the reviewed one. A
+// registry that cannot be reached is false, the safe side.
+func (d *Daemon) mainGone(r ImageRef, reviewed string) bool {
+	info, err := Resolve(context.Background(), r)
+	if errors.Is(err, ErrManifestUnknown) {
+		return true
+	}
+	return err == nil && info.Digest != reviewed
+}
+
 // mainMoved runs a Check in the background after ErrMainMoved, so Status
 // offers the build that replaced the reviewed one. A Check that cannot
 // start (another job) is logged only.
@@ -797,9 +851,38 @@ func (d *Daemon) run(ctx context.Context, j *job, r ImageRef, ref, digest string
 	d.setLocked(StateApplying, "")
 	d.mu.Unlock()
 
+	// For the Main image, keep kairos-agent's last lines: a pull that
+	// finds the image gone (CI deleted it after the check) is told apart
+	// by them, see pullNotFound.
+	progress, tail := d.progress, &lineTail{}
+	if d.isMainRef(r) {
+		progress = func(line string) { tail.add(line); d.progress(line) }
+	}
 	release := d.inhibitShutdown()
-	err = d.backend.Upgrade(context.Background(), source, d.progress)
+	err = d.backend.Upgrade(context.Background(), source, progress)
 	release()
+	if err != nil && d.isMainRef(r) && pullNotFound(err, tail.lines()) && d.mainGone(r, digest) {
+		// The pull found no image, so kairos-agent stopped before it wrote
+		// a slot (it unpacks the image before the swap), and the tag no
+		// longer points at the reviewed digest: nothing changed, no
+		// restart is needed. Say so and offer the new build.
+		fmt.Fprintf(os.Stderr, "sengu: the development build %s was replaced before it was pulled: %v (last line: %q)\n", source, err, d.lastLine())
+		recordHistory(historyEntry{Kind: "install", Version: v.Version, Ref: ref, Digest: digest, Result: "failed"})
+		if rerr := os.Remove(rebootMarker()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			// The marker stays: reboot-pending at the next start, the
+			// safe side.
+			fmt.Fprintln(os.Stderr, "sengu: could not remove the pending marker:", rerr)
+		}
+		if j.auto {
+			d.recordAuto(autoOutcome{Result: autoFailed, Version: v.Version, Detail: "Nothing changed: " + ErrMainMoved.Error()})
+		}
+		d.mu.Lock()
+		d.job = nil
+		d.setLocked(StateError, ErrMainMoved.Error())
+		d.mu.Unlock()
+		d.mainMoved()
+		return
+	}
 	if err != nil {
 		// No retry before a restart. kairos-agent (kairos-io/kairos
 		// agent/pkg/action/upgrade.go, UpgradeAction.Run) renames
