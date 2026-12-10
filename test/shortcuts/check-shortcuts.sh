@@ -21,7 +21,8 @@ check "i3 includes the user's shortcuts" \
     "grep -qx 'include ~/.config/i3/sengu-shortcuts.conf' rootfs/i3/etc/i3/config"
 check "niri includes the user's shortcuts, optional" \
     "grep -qx 'include optional=true \"~/.config/niri/sengu-shortcuts.kdl\"' rootfs/niri/etc/niri/config.kdl"
-# i3 stops on a missing include: start-desktop creates the file before i3 runs.
+# start-desktop creates the include file before i3 runs (i3 skips a missing
+# include, so this only keeps the empty file where Sengu writes it).
 check "i3 start-desktop creates the include file before exec i3" \
     "awk '/sengu-shortcuts.conf/ && /: >/ { t = NR } /^[[:space:]]*exec .*i3 / && !e { e = NR } END { exit !(t && e && t < e) }' rootfs/i3/usr/bin/start-desktop"
 check "the agent image drops the i3 include" \

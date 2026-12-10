@@ -178,6 +178,8 @@ On Sway, i3 and niri, you can add keys of your own that run a command, for examp
 
 A key that the desktop or another of your shortcuts already uses is refused, and the page says what uses it. You cannot change or turn off the desktop's own keys here. Each user has their own shortcuts. To change or remove one, use **Change…** or **⋯** on its row.
 
+After you change to a different desktop, the page marks each shortcut whose keys the new desktop uses, and that shortcut works again when you give it other keys.
+
 On COSMIC, the page lists the keys and has a button that opens COSMIC Settings, where you add your own shortcuts.
 
 ## The update icon

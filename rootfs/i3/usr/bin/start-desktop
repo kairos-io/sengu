@@ -25,9 +25,9 @@ if [ -n "${XAUTHORITY:-}" ] && command -v flatpak >/dev/null 2>&1; then
     flatpak override --user --filesystem="$XAUTHORITY:ro" --env=XAUTHORITY="$XAUTHORITY" >/dev/null 2>&1 || true
 fi
 
-# i3 stops on a missing include, and the config includes the user's shortcuts
-# file (System page, Keyboard shortcuts). Create it empty; a failure here must
-# not stop the session.
+# The config includes the user's shortcuts file (System page, Keyboard
+# shortcuts). i3 skips a missing include, so this is not needed, but an empty
+# file does no harm; a failure here must not stop the session.
 # A subshell, because a failed redirection on ":" exits a POSIX shell.
 (mkdir -p "$HOME/.config/i3" && { [ -e "$HOME/.config/i3/sengu-shortcuts.conf" ] || : > "$HOME/.config/i3/sengu-shortcuts.conf"; }) 2>/dev/null || true
 
