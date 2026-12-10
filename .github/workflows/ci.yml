@@ -382,6 +382,14 @@ jobs:
       - name: Automatic update files
         run: test/update/check-autoupdate.sh --repo
 
+      # The Main channel's publish (scripts/publish-main.sh through its
+      # DRY_RUN fakes: no tag moves back, the replaced image deleted only
+      # when untagged, a failed delete only warns), its wiring in
+      # desktop-images.yml, and the stamp parsers of the script and the
+      # Makefile held to pkg/isorelease's.
+      - name: Main channel publish
+        run: test/update/check-publish-main.sh --repo
+
       # The hidden boot menu: grubmenu.cfg's block, its names and paths held
       # equal to sengu-updated's; the images are checked in
       # desktop-images.yml and release.yml.

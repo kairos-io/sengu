@@ -30,6 +30,13 @@ name: Desktop Images
 #   - a pull request from a branch of this repository writes its own refs
 #     (CACHE_SCOPE=pr<number>), which only its next run reads;
 #   - a pull request from a fork only reads.
+#
+# A push to main also publishes every flavor it builds (the four desktops and
+# the server, full line only) as <flavor>-main, the image the Main update
+# channel follows, once that flavor's checks pass: built with the stamp
+# VERSION=main-<run>-<YYYYMMDD>-<sha7>, never moved back to an older run, and
+# the image it replaced deleted (scripts/publish-main.sh). A skipped flavor
+# keeps its old -main image.
 
 on:
   pull_request:
@@ -344,7 +351,9 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.desktops != '[]' }}
     permissions:
       contents: read
-      # The build cache. A fork's token stays read-only whatever this says.
+      # The build cache, and on main the <flavor>-main push and the delete
+      # of the image it replaced. A fork's token stays read-only whatever
+      # this says.
       packages: write
     # A larger runner when the repository variable SENGU_BIG_RUNNER names one.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.SENGU_BIG_RUNNER || 'ubuntu-24.04' }}
@@ -460,13 +469,62 @@ jobs:
           ACTOR: ${{ github.actor }}
         run: echo "$GH_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
 
-      - name: Build the ${{ matrix.desktop }} image
-        if: steps.prebuilt.outputs.skip != 'true'
+      # A push to main publishes each flavor as <flavor>-main, the image the
+      # Main update channel follows (the last step). Its VERSION is the
+      # stamp main-<run>-<UTC date>-<sha7> (pkg/isorelease MainStamp): the
+      # splash, /etc/sengu/release and the version label carry it, and the
+      # Makefile gives kairos-init v0.0.0-main.<run>. A step output, not
+      # GITHUB_ENV: make would read it there, also in print-stage-key.
+      - name: Stamp the main build
+        id: stamp
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.skip != 'true'
         shell: bash
         run: |
           set -euo pipefail
-          make DESKTOP="$DESKTOP" GPU="$GPU" FIRMWARE="$FIRMWARE" image
+          stamp="main-${{ github.run_number }}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          echo "version=$stamp" >> "$GITHUB_OUTPUT"
+          echo "Main build stamp: $stamp" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the ${{ matrix.desktop }} image
+        if: steps.prebuilt.outputs.skip != 'true'
+        shell: bash
+        env:
+          MAIN_STAMP: ${{ steps.stamp.outputs.version }}
+        run: |
+          set -euo pipefail
+          args=()
+          [[ -z "$MAIN_STAMP" ]] || args+=("VERSION=$MAIN_STAMP")
+          make DESKTOP="$DESKTOP" GPU="$GPU" FIRMWARE="$FIRMWARE" ${args[@]+"${args[@]}"} image
           df -h /
+
+      # The stamp reached the image as the updater reads it: the labels,
+      # /etc/sengu/release and the splash keep the stamp, and kairos-init's
+      # /etc/kairos-release has v0.0.0-main.<run>.
+      - name: Check the main build stamp
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.prebuilt.outputs.skip != 'true'
+        shell: bash
+        env:
+          MAIN_STAMP: ${{ steps.stamp.outputs.version }}
+        run: |
+          set -euo pipefail
+          img="${DESKTOP}-desktop:dev"
+          # shellcheck source=/dev/null
+          source scripts/release-manifest.sh
+          check_image_labels "$img" "$DESKTOP" "$GPU" "$MAIN_STAMP"
+          run="$(sed -nE 's/^main-([1-9][0-9]*)-.*/\1/p' <<<"$MAIN_STAMP")"
+          dir="$(mktemp -d)"
+          c="$(docker create "$img" /bin/true)"
+          trap 'docker rm -f "$c" >/dev/null' EXIT
+          docker cp -L "$c:/etc/sengu/release" "$dir/release"
+          docker cp -L "$c:/etc/kairos-release" "$dir/kairos-release"
+          docker cp -L "$c:/etc/kairos/branding/splash/version" "$dir/splash"
+          grep -qx "VERSION=$MAIN_STAMP" "$dir/release" \
+            || { echo "::error::/etc/sengu/release has no VERSION=$MAIN_STAMP"; cat "$dir/release"; exit 1; }
+          [[ "$(cat "$dir/splash")" == "$MAIN_STAMP" ]] \
+            || { echo "::error::the splash version is not $MAIN_STAMP"; exit 1; }
+          grep -qF "v0.0.0-main.$run" "$dir/kairos-release" \
+            || { echo "::error::/etc/kairos-release has no v0.0.0-main.$run"; cat "$dir/kairos-release"; exit 1; }
+          echo "The image carries $MAIN_STAMP (kairos-init: v0.0.0-main.$run)"
 
       # The server edition (pushes to main only): no desktop, its network
       # stack, update service and network card firmware. The desktop checks
@@ -720,3 +778,17 @@ jobs:
         if: steps.prebuilt.outputs.skip != 'true'
         shell: bash
         run: test/remote-desktop/check-remote-desktop.sh "${DESKTOP}-desktop:dev"
+
+      # The Main update channel: on a push to main, the image every check
+      # above passed on (nothing is built again) becomes <flavor>-main.
+      # The tag never moves back to an older run, and the image it replaced
+      # is deleted from the package when no other tag points at it (a failed
+      # delete is only a warning). A skipped flavor publishes nothing and
+      # keeps its old -main image. See scripts/publish-main.sh.
+      - name: Publish the main build as <flavor>-main
+        if: success() && steps.prebuilt.outputs.skip != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN_STAMP: ${{ steps.stamp.outputs.version }}
+        run: scripts/publish-main.sh "$IMAGE_REPO" "$DESKTOP" "${DESKTOP}-desktop:dev" "$MAIN_STAMP"
