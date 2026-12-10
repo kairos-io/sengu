@@ -233,6 +233,16 @@ jobs:
             exit 1
           fi
 
+          # The gate jobs load this image into the classic Docker store, which
+          # refuses an image of 125 layers or more ("max depth exceeded").
+          # Fail here, with the count, instead of in five gate jobs.
+          layers="$(docker image inspect -f '{{len .RootFS.Layers}}' "$AGENT_IMAGE")"
+          echo "The agent image has $layers layers."
+          if (( layers > 120 )); then
+            echo "The agent image has $layers layers; merge steps in the agent stage of Dockerfile.agent." >&2
+            exit 1
+          fi
+
           mkdir -p dist
           cp "${isos[0]}" dist/sengu-agent-amd64.iso
           docker save "$AGENT_IMAGE" | zstd -T0 -3 -o dist/agent-image.tar.zst
