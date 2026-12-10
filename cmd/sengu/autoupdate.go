@@ -14,6 +14,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 	"gopkg.in/yaml.v3"
+
+	"github.com/kairos-io/sengu/pkg/isorelease"
 )
 
 // Automatic updates: when an administrator turns them on, the daily
@@ -195,22 +197,45 @@ func autoSlotSkip() string {
 	return ""
 }
 
-// heldVersion is the release an automatic run must not install, or "".
+// knownVersion says whether v is a version the hold and staged files keep:
+// a release tag or the stamp of a main build.
+func knownVersion(v string) bool {
+	return strictTag.MatchString(v) || isorelease.IsMainBuild(v)
+}
+
+// heldVersion is the release or main build an automatic run must not
+// install, or "". A hold file written before the Main channel holds a tag
+// and still works.
 func heldVersion() string {
 	b, err := os.ReadFile(autoHoldFile)
 	if err != nil {
 		return ""
 	}
-	if v := strings.TrimSpace(string(b)); strictTag.MatchString(v) {
+	if v := strings.TrimSpace(string(b)); knownVersion(v) {
 		return v
 	}
 	return ""
 }
 
-// holdVersion keeps v from being installed automatically again. A failed
-// write is logged: the passive boot still skips.
+// holdBlocks says whether the hold on held stops the automatic run from
+// installing candidate. Only values of one kind compare: a held tag blocks
+// that release and older ones, a held stamp that build and older main
+// builds (by run). A value of the other kind is never blocked.
+func holdBlocks(held, candidate string) bool {
+	switch {
+	case strictTag.MatchString(held) && strictTag.MatchString(candidate):
+		return !Newer(candidate, held)
+	case isorelease.IsMainBuild(held) && isorelease.IsMainBuild(candidate):
+		return !isorelease.MainNewer(candidate, held)
+	}
+	return false
+}
+
+// holdVersion keeps v, a release tag or a main build's stamp, from being
+// installed automatically again. A failed write is logged: the passive boot
+// still skips.
 func holdVersion(v string) {
-	if !strictTag.MatchString(v) {
+	if !knownVersion(v) {
 		return
 	}
 	err := os.MkdirAll(filepath.Dir(autoHoldFile), 0o755)
@@ -301,10 +326,12 @@ func (d *Daemon) autoDecide(ctx context.Context) autoOutcome {
 		return skip(why)
 	}
 	if why := autoSlotSkip(); why != "" {
-		// A fallback leaves no rollback entry: hold the release it fell
-		// back from, as RebootPrevious does for a rollback.
+		// A fallback leaves no rollback entry: hold the version it fell
+		// back from, as RebootPrevious does for a rollback. That is the
+		// newest install of the history, of either kind (a release or a
+		// main build), when it is not the version running now.
 		if _, err := os.Stat(autoPassiveMarker); err == nil && heldVersion() == "" {
-			if v := lastInstalled(); Newer(v, d.rel.Version) {
+			if v := lastInstalled(); v != "" && v != d.rel.Version {
 				holdVersion(v)
 			}
 		}
@@ -339,6 +366,7 @@ func (d *Daemon) autoDecide(ctx context.Context) autoOutcome {
 		return autoOutcome{Result: autoFailed, Detail: "Could not check for updates: " + err.Error()}
 	}
 	st := d.Status()
+	onMain := st.Channel == string(ChannelMain)
 	switch {
 	case st.State == StateRebootPending:
 		return skip("an update is installed and waits for a restart")
@@ -346,22 +374,50 @@ func (d *Daemon) autoDecide(ctx context.Context) autoOutcome {
 		// The user installed this image on purpose; "Install the latest"
 		// would remove the pin, an automatic run does not.
 		return skip("the system is pinned to " + st.Pin + "; install the latest release once to unpin it")
-	case !Newer(st.Latest, d.rel.Version):
+	case onMain && st.MainMissing:
+		return autoOutcome{Result: autoUpToDate, Version: d.rel.Version,
+			Detail: "No development build of Sengu is published yet. Sengu " + d.rel.Version + " stays installed."}
+	case onMain && !mainUpdate(st.Latest, d.rel.Version):
+		return autoOutcome{Result: autoUpToDate, Version: d.rel.Version, Detail: "Sengu " + d.rel.Version + " is up to date."}
+	case !onMain && isorelease.IsMainBuild(d.rel.Version):
+		// The newest release is a return to the Releases channel, which
+		// the user decides (Status.ReturnTo), never an update.
+		return autoOutcome{Result: autoUpToDate, Version: d.rel.Version,
+			Detail: "Sengu " + d.rel.Version + " is a development build. Automatic updates do not return it to a release."}
+	case !onMain && !Newer(st.Latest, d.rel.Version):
 		return autoOutcome{Result: autoUpToDate, Version: d.rel.Version, Detail: "Sengu " + d.rel.Version + " is up to date."}
 	}
-	if held := heldVersion(); held != "" && !Newer(st.Latest, held) {
-		return autoOutcome{Result: autoSkipped, Version: st.Latest,
-			Detail: "Not now: you rolled back from Sengu " + held + ", so it is not installed automatically. A newer release will be; install it by hand to undo this."}
-	}
 	latest := st.Latest
+	if held := heldVersion(); holdBlocks(held, latest) {
+		return autoOutcome{Result: autoSkipped, Version: latest, Detail: heldDetail(held)}
+	}
 
-	ref, err := ReleaseRef(d.rel, d.rel.Flavor, latest)
+	var ref ImageRef
+	var err error
+	if onMain {
+		ref, err = ParseRef(d.rel.MainImage())
+	} else {
+		ref, err = ReleaseRef(d.rel, d.rel.Flavor, latest)
+	}
 	if err != nil {
 		return autoOutcome{Result: autoFailed, Version: latest, Detail: err.Error()}
 	}
 	info, v, _, err := d.evaluate(ctx, ref, false)
+	if onMain && errors.Is(err, ErrManifestUnknown) {
+		// CI replaced the build after the check and deleted this one.
+		d.mainMoved()
+		return autoOutcome{Result: autoSkipped, Version: latest, Detail: ErrMainMoved.Error()}
+	}
 	if err == nil {
-		err = autoRefusal(d.rel, v, latest)
+		err = autoRefusal(d.rel, v, latest, st.Channel)
+	}
+	if err == nil && onMain && v.Version != latest {
+		// The tag moved to a newer build between the check and now: that
+		// one is what installs, so it is what the hold must allow.
+		latest = v.Version
+		if held := heldVersion(); holdBlocks(held, latest) {
+			return autoOutcome{Result: autoSkipped, Version: latest, Detail: heldDetail(held)}
+		}
 	}
 	if err != nil {
 		return autoOutcome{Result: autoFailed, Version: latest, Detail: "Sengu " + latest + " was not installed: " + err.Error()}
@@ -370,16 +426,44 @@ func (d *Daemon) autoDecide(ctx context.Context) autoOutcome {
 	switch {
 	case err == nil:
 		return autoOutcome{Result: autoStarted, Version: latest, Detail: "Installing Sengu " + latest + "."}
+	case errors.Is(err, ErrMainMoved):
+		// apply already checks again; the next run installs the new build.
+		return autoOutcome{Result: autoSkipped, Version: latest, Detail: err.Error()}
 	case errors.Is(err, ErrBusy), errors.Is(err, ErrRebootPending), errors.Is(err, ErrRebooting), errors.Is(err, ErrStopping):
 		return skip(err.Error())
 	}
 	return autoOutcome{Result: autoFailed, Version: latest, Detail: "Sengu " + latest + " was not installed: " + err.Error()}
 }
 
-// autoRefusal is the check an automatic install adds to Classify's: only a
-// published release, of this flavor and line, the newest, and newer than
-// the running one. Classify alone allows another flavor (a switch).
-func autoRefusal(rel Release, v Verdict, latest string) error {
+// heldDetail is the sentence of a run the hold on held stopped.
+func heldDetail(held string) string {
+	if isorelease.IsMainBuild(held) {
+		return "Not now: you rolled back from Sengu " + held + ", so it is not installed automatically. A newer development build will be; install it by hand to undo this."
+	}
+	return "Not now: you rolled back from Sengu " + held + ", so it is not installed automatically. A newer release will be; install it by hand to undo this."
+}
+
+// autoRefusal is the check an automatic install adds to Classify's. On
+// Releases: only a published release, of this flavor and line, the newest,
+// and newer than the running one. On Main (channel "main"): only a trusted
+// main build of this flavor that is an update for the installed version (a
+// newer run, or any build over a release); the line is not compared, as
+// Main moves a vm-line system to the full line. Classify alone allows
+// another flavor (a switch).
+func autoRefusal(rel Release, v Verdict, latest, channel string) error {
+	if channel == string(ChannelMain) {
+		switch {
+		case !v.Trusted:
+			return ErrNotRelease
+		case v.Flavor != rel.Flavor:
+			return fmt.Errorf("the image is the %s flavor, not %s", v.Flavor, rel.Flavor)
+		case !isorelease.IsMainBuild(v.Version):
+			return fmt.Errorf("the image is %s, not a development build", v.Version)
+		case !mainUpdate(v.Version, rel.Version):
+			return fmt.Errorf("%s is not newer than the installed %s", v.Version, rel.Version)
+		}
+		return nil
+	}
 	switch {
 	case !v.Trusted:
 		return ErrNotRelease
@@ -514,7 +598,7 @@ func readStaged() (version string, auto bool) {
 		return "", false
 	}
 	v, how, _ := strings.Cut(strings.TrimSpace(string(b)), " ")
-	if !strictTag.MatchString(v) {
+	if !knownVersion(v) {
 		return "", false
 	}
 	return v, how == "auto"

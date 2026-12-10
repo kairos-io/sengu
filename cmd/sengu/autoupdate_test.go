@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -218,15 +221,15 @@ func TestAutoUpdateRefusesWhatInstallLatestWouldNot(t *testing.T) {
 		{"another line", Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuVM, Trusted: true}, "vm line"},
 		{"not the newest", Verdict{Flavor: "sway", Version: "v0.0.4", GPU: gpuFull, Trusted: true}, "not the newest"},
 	} {
-		err := autoRefusal(rel, c.v, "v0.0.6")
+		err := autoRefusal(rel, c.v, "v0.0.6", "releases")
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
-	if err := autoRefusal(Release{Flavor: "sway", Version: "v0.0.7", GPU: gpuFull}, Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuFull, Trusted: true}, "v0.0.6"); err == nil {
+	if err := autoRefusal(Release{Flavor: "sway", Version: "v0.0.7", GPU: gpuFull}, Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuFull, Trusted: true}, "v0.0.6", "releases"); err == nil {
 		t.Error("a downgrade was allowed")
 	}
-	if err := autoRefusal(rel, Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuFull, Trusted: true}, "v0.0.6"); err != nil {
+	if err := autoRefusal(rel, Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuFull, Trusted: true}, "v0.0.6", "releases"); err != nil {
 		t.Errorf("the newest release of this flavor and line: %v", err)
 	}
 }
@@ -739,5 +742,276 @@ func eventually(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// autoMainDaemon is a daemon on installed, on the channel ch, with
+// automatic updates on and sway-main stamped remote ("": no image). It
+// returns the registry and the digest of sway-main.
+func autoMainDaemon(t *testing.T, installed string, ch Channel, remote string, b *fakeBackend) (*Daemon, *fakeReg, string) {
+	t.Helper()
+	reg, dg := mainEnv(t, installed, ch, remote)
+	autoFiles(t)
+	if err := setAutoUpdate(true); err != nil {
+		t.Fatal(err)
+	}
+	d := NewDaemon(b)
+	d.autoEnv = &fakeAutoEnv{}
+	d.now = func() time.Time { return autoClock }
+	return d, reg, dg
+}
+
+const stamp6 = "main-6-20261204-3a1b2c3"
+
+func TestAutoMainInstalls(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, dg := autoMainDaemon(t, stamp5, ChannelMain, stamp6, b)
+	o := d.AutoUpdate(context.Background())
+	if o.Result != autoStarted || o.Version != stamp6 {
+		t.Fatalf("outcome %+v", o)
+	}
+	s := waitState(t, d, StateRebootPending)
+	d.wg.Wait()
+	if got := b.calls(); len(got) != 1 || got[0] != "oci:"+ghcrRepo+"@"+dg {
+		t.Fatalf("sources %q", got)
+	}
+	if s.Staged != stamp6 || !s.StagedAuto {
+		t.Fatalf("status %+v", s)
+	}
+	if r := lastRun(t); r.Result != autoInstalled || r.Version != stamp6 {
+		t.Fatalf("last run %+v", r)
+	}
+	// A restarted daemon still knows the staged build.
+	if s := NewDaemon(b).Status(); s.Staged != stamp6 || !s.StagedAuto {
+		t.Fatalf("restarted daemon %+v", s)
+	}
+}
+
+// A release installed on Main is offered any main build.
+func TestAutoMainInstallsOverARelease(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, "v0.0.6", ChannelMain, stamp3, b)
+	if o := d.AutoUpdate(context.Background()); o.Result != autoStarted || o.Version != stamp3 {
+		t.Fatalf("outcome %+v", o)
+	}
+	waitState(t, d, StateRebootPending)
+	d.wg.Wait()
+}
+
+func TestAutoMainUpToDate(t *testing.T) {
+	for _, remote := range []string{stamp5, stamp4} {
+		b := &fakeBackend{}
+		d, _, _ := autoMainDaemon(t, stamp5, ChannelMain, remote, b)
+		o := d.AutoUpdate(context.Background())
+		if o.Result != autoUpToDate || o.Version != stamp5 || len(b.calls()) != 0 {
+			t.Fatalf("remote %s: outcome %+v, installs %q", remote, o, b.calls())
+		}
+	}
+}
+
+func TestAutoMainMissingIsUpToDate(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp5, ChannelMain, "", b)
+	o := d.AutoUpdate(context.Background())
+	if o.Result != autoUpToDate || len(b.calls()) != 0 {
+		t.Fatalf("outcome %+v, installs %q", o, b.calls())
+	}
+	if !strings.Contains(o.Detail, "No development build") {
+		t.Fatalf("detail %q", o.Detail)
+	}
+}
+
+// On Releases a main build installed is never returned to a release by the
+// automatic run: the newest release is a return, not an update.
+func TestAutoNeverReturnsToReleases(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp9, ChannelReleases, stamp9, b)
+	fakeGitHubReleases(t, "", `[{"tag_name":"v0.3.0"},{"tag_name":"v0.4.0"}]`)
+	o := d.AutoUpdate(context.Background())
+	if o.Result != autoUpToDate || o.Version != stamp9 || len(b.calls()) != 0 {
+		t.Fatalf("outcome %+v, installs %q", o, b.calls())
+	}
+	if st := d.Status(); st.ReturnTo != "v0.4.0" {
+		t.Fatalf("status %+v: the return must still be offered", st)
+	}
+}
+
+func TestAutoMainHeldBuild(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp5, ChannelMain, stamp6, b)
+	holdVersion(stamp6)
+	o := d.AutoUpdate(context.Background())
+	if o.Result != autoSkipped || !strings.Contains(o.Detail, "rolled back from Sengu "+stamp6) || len(b.calls()) != 0 {
+		t.Fatalf("outcome %+v, installs %q", o, b.calls())
+	}
+	// A held release does not stop a main build.
+	b = &fakeBackend{}
+	d, _, _ = autoMainDaemon(t, stamp5, ChannelMain, stamp6, b)
+	holdVersion("v0.0.6")
+	if o := d.AutoUpdate(context.Background()); o.Result != autoStarted {
+		t.Fatalf("held release: outcome %+v", o)
+	}
+	waitState(t, d, StateRebootPending)
+	d.wg.Wait()
+}
+
+func TestHoldKinds(t *testing.T) {
+	const (
+		m1 = "main-1-20261101-aaaaaaa"
+		m5 = "main-5-20261105-bbbbbbb"
+		m6 = "main-6-20261106-ccccccc"
+		m7 = "main-7-20261107-ddddddd"
+	)
+	for _, c := range []struct {
+		held, candidate string
+		blocks          bool
+	}{
+		{m6, m6, true},
+		{m6, m5, true},
+		{m6, m7, false},
+		{m6, "v0.5.0", false},
+		{"v0.4.0", m1, false},
+		{"v0.4.0", "v0.4.0", true},
+		{"v0.4.0", "v0.3.0", true},
+		{"v0.4.0", "v0.5.0", false},
+		{"", "v0.1.0", false},
+		{"", m1, false},
+	} {
+		if got := holdBlocks(c.held, c.candidate); got != c.blocks {
+			t.Errorf("holdBlocks(%q, %q) = %v, want %v", c.held, c.candidate, got, c.blocks)
+		}
+	}
+
+	autoFiles(t)
+	for _, v := range []string{m6, "v0.4.0"} {
+		holdVersion(v)
+		if got := heldVersion(); got != v {
+			t.Errorf("held %q after holding %q", got, v)
+		}
+	}
+	// Neither kind: nothing is written.
+	holdVersion("main")
+	if got := heldVersion(); got != "v0.4.0" {
+		t.Errorf("held %q after holding a bad value", got)
+	}
+	// An old hold file, written before Main, is a tag and still works.
+	if err := os.WriteFile(autoHoldFile, []byte("v0.3.0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := heldVersion(); got != "v0.3.0" || !holdBlocks(got, "v0.3.0") || holdBlocks(got, "v0.3.1") {
+		t.Errorf("old hold file: held %q", got)
+	}
+	releaseHold("v0.3.0")
+	if got := heldVersion(); got != "" {
+		t.Errorf("held %q after a manual install", got)
+	}
+}
+
+func TestPassiveBootHoldsStamp(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, "v0.4.0", ChannelMain, stamp9, b)
+	recordHistory(historyEntry{Kind: "install", Version: "v0.4.0", Result: "installed"})
+	recordHistory(historyEntry{Kind: "install", Version: stamp8, Result: "installed"})
+	touch(t, autoPassiveMarker)
+	if o := d.AutoUpdate(context.Background()); o.Result != autoSkipped || len(b.calls()) != 0 {
+		t.Fatalf("outcome %+v", o)
+	}
+	if h := heldVersion(); h != stamp8 {
+		t.Fatalf("held %q, want %s", h, stamp8)
+	}
+}
+
+func TestPassiveBootAfterReturn(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp8, ChannelReleases, "", b)
+	recordHistory(historyEntry{Kind: "install", Version: stamp8, Result: "installed"})
+	recordHistory(historyEntry{Kind: "install", Version: "v0.4.0", Result: "installed"})
+	touch(t, autoPassiveMarker)
+	if o := d.AutoUpdate(context.Background()); o.Result != autoSkipped || len(b.calls()) != 0 {
+		t.Fatalf("outcome %+v", o)
+	}
+	if h := heldVersion(); h != "v0.4.0" {
+		t.Fatalf("held %q, want v0.4.0", h)
+	}
+}
+
+// A passive boot of the same version as the newest install holds nothing.
+func TestPassiveBootSameVersionHoldsNothing(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp8, ChannelMain, "", b)
+	recordHistory(historyEntry{Kind: "install", Version: stamp8, Result: "installed"})
+	touch(t, autoPassiveMarker)
+	d.AutoUpdate(context.Background())
+	if h := heldVersion(); h != "" {
+		t.Fatalf("held %q", h)
+	}
+}
+
+func TestRollbackHoldsTheRunningStamp(t *testing.T) {
+	b := &fakeBackend{}
+	d, _, _ := autoMainDaemon(t, stamp8, ChannelMain, "", b)
+	if err := d.RebootPrevious(); err != nil {
+		t.Fatal(err)
+	}
+	if h := heldVersion(); h != stamp8 {
+		t.Fatalf("held %q after a rollback from %s", h, stamp8)
+	}
+}
+
+// The -main tag moves between the automatic run's review and its Apply:
+// the run is skipped with Apply's sentence, not failed, and nothing installs.
+func TestAutoMainMoved(t *testing.T) {
+	b := &fakeBackend{}
+	d, reg, _ := autoMainDaemon(t, stamp5, ChannelMain, stamp6, b)
+	// evaluate lists the releases after it resolved the tag, and before
+	// Apply resolves it again: CI publishes a new build in between.
+	var once sync.Once
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		once.Do(func() { publishMain(t, reg, stamp7) })
+		fmt.Fprint(w, withManifests(t, daemonReleases))
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("SENGU_UPDATE_API", srv.URL)
+	o := d.AutoUpdate(context.Background())
+	if o.Result != autoSkipped || o.Detail != ErrMainMoved.Error() {
+		t.Fatalf("outcome %+v", o)
+	}
+	if r := lastRun(t); r.Result != autoSkipped || r.Detail != ErrMainMoved.Error() {
+		t.Fatalf("last run %+v", r)
+	}
+	eventually(t, "the check after the move", func() bool { return d.Status().Latest == stamp7 })
+	d.wg.Wait()
+	if len(b.calls()) != 0 {
+		t.Fatalf("installs %q", b.calls())
+	}
+}
+
+func TestAutoRefusalOnMain(t *testing.T) {
+	rel := Release{Flavor: "sway", Version: stamp5, GPU: gpuVM}
+	ok := Verdict{Flavor: "sway", Version: stamp6, GPU: gpuFull, Trusted: true}
+	for _, c := range []struct {
+		name string
+		rel  Release
+		v    Verdict
+		want string
+	}{
+		{"not trusted", rel, Verdict{Flavor: "sway", Version: stamp6, GPU: gpuFull}, "not a published"},
+		{"another flavor", rel, Verdict{Flavor: "niri", Version: stamp6, GPU: gpuFull, Trusted: true}, "niri flavor"},
+		{"a release", rel, Verdict{Flavor: "sway", Version: "v0.0.6", GPU: gpuFull, Trusted: true}, "not a development build"},
+		{"the same run", Release{Flavor: "sway", Version: stamp6}, ok, "not newer"},
+		{"an older run", Release{Flavor: "sway", Version: stamp7}, ok, "not newer"},
+	} {
+		err := autoRefusal(c.rel, c.v, stamp6, "main")
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	// A newer run, from the vm line too (Main moves it to full); any build
+	// over a release.
+	if err := autoRefusal(rel, ok, stamp6, "main"); err != nil {
+		t.Errorf("a newer run: %v", err)
+	}
+	if err := autoRefusal(Release{Flavor: "sway", Version: "v0.9.0", GPU: gpuFull}, ok, stamp6, "main"); err != nil {
+		t.Errorf("over a release: %v", err)
 	}
 }
