@@ -856,3 +856,8 @@ include optional=true "~/.config/niri/sengu-scale.kdl"
 // Welcome, `sengu welcome live`): an `input` block that replaces the layout
 // above. niri reloads it when it changes; a missing file is skipped.
 include optional=true "~/.config/niri/sengu-keyboard.kdl"
+
+// The keyboard shortcuts the user adds on the System page (Keyboard
+// shortcuts): a `binds` block. niri reloads it when it changes; a missing file
+// is skipped.
+include optional=true "~/.config/niri/sengu-shortcuts.kdl"

@@ -554,6 +554,8 @@ jobs:
         run: test/launcher/check-menu-launcher.sh
       - name: Switcher wiring (stages, keys, session lines, window rules, agent removal)
         run: test/switcher/check-switcher.sh --repo
+      - name: Keyboard shortcuts wiring (includes, bindings list, generator)
+        run: test/shortcuts/check-shortcuts.sh --repo
       - name: Extension catalog from the registry tags
         run: test/extensions/check-extensions-catalog.sh
       - name: COSMIC build patches (repo, libcosmic, target dir hash)

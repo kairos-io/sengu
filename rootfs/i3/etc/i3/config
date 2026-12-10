@@ -277,3 +277,8 @@ bar {
 }
 
 include /etc/i3/config.d/*
+
+# The keyboard shortcuts the user adds on the System page (Keyboard shortcuts):
+# bindsym lines. i3 fails on a missing include, so start-desktop creates an
+# empty file first.
+include ~/.config/i3/sengu-shortcuts.conf

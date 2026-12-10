@@ -292,3 +292,8 @@ include /etc/sway/config.d/*
 # (`output * scale N`). A missing file is skipped. Not ~/.config/sway/config,
 # which would replace this whole file.
 include ~/.config/sway/sengu-scale.conf
+
+# The keyboard shortcuts the user adds on the System page (Keyboard shortcuts):
+# bindsym lines. A missing file is skipped. Not ~/.config/sway/config, which
+# would replace this whole file.
+include ~/.config/sway/sengu-shortcuts.conf

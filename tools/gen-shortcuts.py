@@ -4,6 +4,9 @@
     gen-shortcuts.py [--check] [--root DIR]
 
 sengu-help (Super+F1) shows rootfs/<variant>/usr/share/sengu/shortcuts.txt.
+Sway, i3 and niri also get usr/share/sengu/bindings.txt: every bound key
+combination (documented or not, default mode only) in the canonical form
+Super+Ctrl+Alt+Shift+keysym, which the Keyboard shortcuts page refuses to reuse.
 This script writes that file from the key bindings of the variant, so the
 sheet cannot drift from the config. With --check it writes nothing and exits 1
 when a committed sheet differs from what the configs give (CI runs this).
@@ -46,6 +49,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = "usr/share/sengu/shortcuts.txt"
+BINDINGS_OUT = "usr/share/sengu/bindings.txt"
 
 # Sheet order of the sections; any other section follows, alphabetically.
 SECTIONS = ["Basics", "Windows", "Workspaces", "System"]
@@ -67,6 +71,19 @@ KEYS = {
 
 # bindcode keycodes (X11 and xkb numbering) -> the key's name on the sheet.
 KEYCODES = {"49": "`"}  # the key above Tab
+
+# The xkb keysym of a bindcode keycode, for bindings.txt.
+KEYSYMS = {"49": "grave"}
+
+# niri spells a keysym with a capital first letter; these xkb names are lower
+# case ("Slash" in niri is the keysym "slash").
+NIRI_LOWER = {
+    "slash", "comma", "period", "minus", "plus", "equal", "space", "grave",
+    "backslash", "semicolon", "apostrophe", "bracketleft", "bracketright",
+    "asterisk", "at", "colon", "less", "greater", "question", "underscore",
+    "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand",
+    "parenleft", "parenright", "bar", "asciitilde", "braceleft", "braceright",
+}
 
 HELP_RE = re.compile(r"^\s*(?:#|//)\s*help(-section|-row|\+)?:\s*(.*?)\s*$")
 
@@ -93,6 +110,31 @@ def norm_combo(combo):
     if len(key) == 1:
         key = key.upper()
     return tuple(mods), key
+
+
+def canonical(mods, key, niri=False):
+    """Modifiers and keysym -> 'Super+Shift+q': Super, Ctrl, Alt, Shift order,
+    xkb keysym spelling, a single letter in lower case."""
+    out = []
+    for m in mods:
+        c = MODS.get(m.lower())
+        if c is None:
+            raise Error("unknown modifier %r" % m)
+        if c not in out:
+            out.append(c)
+    out.sort(key=MOD_ORDER.index)
+    if len(key) == 1:
+        key = key.lower()
+    elif niri and key.lower() in NIRI_LOWER:
+        key = key.lower()
+    return "+".join(out + [key])
+
+
+def split_combo(combo):
+    parts = combo.split("+")
+    if not parts[-1] and len(parts) > 1:   # a literal "+" key: 'Mod++'
+        parts = parts[:-2] + ["+"]
+    return parts[:-1], parts[-1]
 
 
 class Collector:
@@ -138,8 +180,11 @@ class Collector:
             self.reset()
 
 
-def parse_i3(paths):
-    """sway and i3 share the syntax: set, bindsym, comments, blocks."""
+def parse_i3(paths, bindings=None):
+    """sway and i3 share the syntax: set, bindsym, comments, blocks.
+
+    bindings, a set, collects the canonical combo of every binding outside a
+    block (mode, bar), documented or not."""
     lines = []
     for p in paths:
         with open(p, encoding="utf-8") as f:
@@ -157,12 +202,19 @@ def parse_i3(paths):
         return s
 
     c = Collector()
+    depth = 0
     for line in lines:
         s = line.strip()
         if not s:
             c.reset()
         elif s.startswith("#"):
             c.comment(s)
+        elif s == "}":
+            depth = max(0, depth - 1)
+            c.reset()
+        elif s.endswith("{"):
+            depth += 1
+            c.reset()
         else:
             m = re.match(r"^(bindsym|bindcode)\s+((?:--\S+\s+)*)(\S+)\s", s + " ")
             if m:
@@ -172,17 +224,23 @@ def parse_i3(paths):
                     if code not in KEYCODES:
                         raise Error("bindcode %r: add keycode %s to KEYCODES" % (combo, code))
                     combo = (mods + "+" if mods else "") + KEYCODES[code]
+                if bindings is not None and depth == 0:
+                    mods, key = split_combo(combo)
+                    if m.group(1) == "bindcode":
+                        key = KEYSYMS[code]
+                    bindings.add(canonical(mods, key))
                 c.binding(combo)
             else:
                 c.reset()
     return c
 
 
-def parse_niri(path):
+def parse_niri(path, bindings=None):
     with open(path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     c = Collector()
     inside = False
+    depth = 0
     for line in lines:
         s = line.strip()
         if not inside:
@@ -190,6 +248,14 @@ def parse_niri(path):
             continue
         if line.startswith("}"):
             break
+        if depth > 0:           # inside a bind's own block
+            depth += s.count("{") - s.count("}")
+            continue
+        if s and not s.startswith("//"):
+            depth = max(0, s.count("{") - s.count("}"))
+            if bindings is not None:
+                mods, key = split_combo(s.split()[0])
+                bindings.add(canonical(mods, key, niri=True))
         if not s:
             c.reset()
         elif s.startswith("//"):
@@ -269,20 +335,35 @@ def sheet(source):
     return "\n".join(out) + "\n"
 
 
+def bindings_text(found):
+    return ("# Generated by tools/gen-shortcuts.py from the variant's config. Do not edit.\n"
+            "# Every key combination the desktop binds, one per line.\n"
+            + "".join(c + "\n" for c in sorted(found)))
+
+
 def variants(root):
+    """name -> function returning (sheet text, bindings text or None)."""
     def i3like(name, cfg):
         d = os.path.join(root, "rootfs", name, "etc", cfg)
         paths = [os.path.join(d, "config")] + sorted(glob.glob(os.path.join(d, "config.d", "*")))
-        return lambda: sheet(parse_i3(paths))
+
+        def build():
+            found = set()
+            return sheet(parse_i3(paths, found)), bindings_text(found)
+        return build
+
+    def niri():
+        found = set()
+        c = parse_niri(os.path.join(root, "rootfs/niri/etc/niri/config.kdl"), found)
+        return sheet(c), bindings_text(found)
 
     return {
         "sway": i3like("sway", "sway"),
         "i3": i3like("i3", "i3"),
-        "niri": lambda: sheet(parse_niri(
-            os.path.join(root, "rootfs/niri/etc/niri/config.kdl"))),
-        "cosmic": lambda: sheet(parse_cosmic(
+        "niri": niri,
+        "cosmic": lambda: (sheet(parse_cosmic(
             os.path.join(root, "tools/shortcuts-cosmic.txt"),
-            os.path.join(root, "Dockerfile"))),
+            os.path.join(root, "Dockerfile"))), None),
     }
 
 
@@ -296,28 +377,32 @@ def main(argv=None):
     stale = []
     for name, build in variants(args.root).items():
         try:
-            text = build()
+            text, bind = build()
         except (Error, OSError) as e:
             print("gen-shortcuts: %s: %s" % (name, e), file=sys.stderr)
             return 1
         if not [l for l in text.splitlines() if not l.startswith("#")]:
             print("gen-shortcuts: %s: no documented bindings found" % name, file=sys.stderr)
             return 1
-        path = os.path.join(args.root, "rootfs", name, OUT)
-        try:
-            with open(path, encoding="utf-8") as f:
-                old = f.read()
-        except FileNotFoundError:
-            old = None
-        if old == text:
-            continue
-        if args.check:
-            stale.append(path)
-        else:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
-                f.write(text)
-            print("wrote", os.path.relpath(path, args.root))
+        outputs = [(OUT, text)]
+        if bind is not None:
+            outputs.append((BINDINGS_OUT, bind))
+        for rel, want in outputs:
+            path = os.path.join(args.root, "rootfs", name, rel)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    old = f.read()
+            except FileNotFoundError:
+                old = None
+            if old == want:
+                continue
+            if args.check:
+                stale.append(path)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(want)
+                print("wrote", os.path.relpath(path, args.root))
     if stale:
         for p in stale:
             print("stale: %s" % os.path.relpath(p, args.root), file=sys.stderr)

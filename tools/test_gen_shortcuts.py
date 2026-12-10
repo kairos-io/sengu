@@ -3,6 +3,7 @@
 
 import importlib.util
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -149,6 +150,72 @@ class Cosmic(unittest.TestCase):
                 gen.parse_cosmic(src, dock)
             write(dock, "RUN needle\n")
             self.assertEqual(gen.parse_cosmic(src, dock), [("Basics", "Super + A", "Apps")])
+
+
+def bindings_of(text, niri=False):
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "config")
+        write(p, text)
+        found = set()
+        if niri:
+            gen.parse_niri(p, found)
+        else:
+            gen.parse_i3([p], found)
+        return found
+
+
+class Bindings(unittest.TestCase):
+    def test_bindings_sway(self):
+        got = bindings_of("""\
+set $mod Mod4
+bindsym $mod+Shift+q kill
+# help: Terminal
+bindsym $mod+Return exec foot
+bindcode Mod1+49 exec switch
+bindsym --release --to-code $mod+Ctrl+Mod1+BackSpace exec x
+bindsym --locked XF86AudioMute exec mute
+mode "resize" {
+    bindsym Left resize shrink width 10px
+    bindsym Return mode "default"
+}
+bar {
+    bindsym button4 nop
+}
+bindsym $mod+r mode "resize"
+""")
+        self.assertEqual(got, {
+            "Super+Shift+q", "Super+Return", "Alt+grave", "Super+Ctrl+Alt+BackSpace",
+            "XF86AudioMute", "Super+r"})
+
+    def test_bindings_niri(self):
+        got = bindings_of("""\
+binds {
+    Mod+Shift+Slash { show-hotkey-overlay; }
+    Alt+Tab { spawn "x"; }
+    XF86AudioMute allow-when-locked=true { spawn "y"; }
+    Mod+Ctrl+C {
+        spawn "z";
+    }
+}
+""", niri=True)
+        self.assertEqual(got, {"Super+Shift+slash", "Alt+Tab", "XF86AudioMute", "Super+Ctrl+c"})
+
+    def test_bindings_check_stale(self):
+        with tempfile.TemporaryDirectory() as d:
+            for rel in ("rootfs/sway/etc/sway/config", "rootfs/i3/etc/i3/config",
+                        "rootfs/niri/etc/niri/config.kdl", "tools/shortcuts-cosmic.txt",
+                        "Dockerfile"):
+                dst = os.path.join(d, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy(os.path.join(gen.ROOT, rel), dst)
+            self.assertEqual(gen.main(["--root", d]), 0)
+            self.assertEqual(gen.main(["--check", "--root", d]), 0)
+            path = os.path.join(d, "rootfs/sway", gen.BINDINGS_OUT)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("Super+z\n")
+            self.assertEqual(gen.main(["--check", "--root", d]), 1)
+            self.assertEqual(gen.main(["--root", d]), 0)
+            self.assertEqual(gen.main(["--check", "--root", d]), 0)
 
 
 class Repository(unittest.TestCase):

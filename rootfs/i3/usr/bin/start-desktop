@@ -25,6 +25,11 @@ if [ -n "${XAUTHORITY:-}" ] && command -v flatpak >/dev/null 2>&1; then
     flatpak override --user --filesystem="$XAUTHORITY:ro" --env=XAUTHORITY="$XAUTHORITY" >/dev/null 2>&1 || true
 fi
 
+# i3 stops on a missing include, and the config includes the user's shortcuts
+# file (System page, Keyboard shortcuts). Create it empty; a failure here must
+# not stop the session.
+{ mkdir -p "$HOME/.config/i3" && [ -e "$HOME/.config/i3/sengu-shortcuts.conf" ] || : > "$HOME/.config/i3/sengu-shortcuts.conf"; } 2>/dev/null || true
+
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
     exec dbus-run-session -- i3 --config /etc/i3/config
 fi

@@ -280,6 +280,11 @@ RUN rm -f /usr/bin/sengu-system /usr/share/applications/sengu-system.desktop \
       /usr/share/icons/hicolor/scalable/apps/sengu-system.svg && \
     sed -i -e '/sengu-system/d' /etc/i3/config && \
     ! grep -rhsv '^[[:space:]]*#' /etc/i3 | grep -q 'sengu-system'
+# No Keyboard shortcuts page on the appliance, and its start-desktop does not
+# create the user's include file, which i3 would fail on. The include goes, with
+# the comment above it.
+RUN sed -i '/^# The keyboard shortcuts the user adds/,/sengu-shortcuts/d' /etc/i3/config && \
+    ! grep -q 'sengu-shortcuts' /etc/i3/config
 # No automatic app updates: the Apps page went with Sengu System, and an
 # appliance's apps change only when its operator changes them. The user
 # timer, its service and the link that enables it for every user go.
