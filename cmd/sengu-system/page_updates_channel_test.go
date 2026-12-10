@@ -284,6 +284,75 @@ func TestReturnWithNoRelease(t *testing.T) {
 		t.Fatalf("calls %q, want only SetChannel releases", c)
 	}
 	drawsAt(t, u)
+
+	// A release published since: the next refresh lists it, the note goes,
+	// and it does not come back when the list is empty again.
+	d.mu.Lock()
+	d.tags = []string{"v0.4.0"}
+	d.mu.Unlock()
+	p.refresh(false)
+	eventually(t, "the note gone", func() bool {
+		st, _, _ := u.status()
+		return !contains(p.notes(st), "No release is available to install right now.")
+	})
+	d.mu.Lock()
+	d.tags = nil
+	d.mu.Unlock()
+	p.refresh(false)
+	eventually(t, "the empty list read", func() bool {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return len(p.tags) == 0 && !p.checking
+	})
+	if st, _, _ := u.status(); contains(p.notes(st), "No release is available to install right now.") {
+		t.Fatal("the note came back")
+	}
+}
+
+// The "no release" note is drawn only while its cause holds: back on Main,
+// or with a release build installed, it goes.
+func TestNoReleaseNoteFollowsItsCause(t *testing.T) {
+	const note = "No release is available to install right now."
+	u, _ := channelUI(t, Status{State: StateUpToDate, Installed: testStamp, Channel: "releases"},
+		ChannelInfo{Channel: "releases", Available: true, InstalledMain: true})
+	p := openUpdates(t, u)
+	eventually(t, "the first refresh", func() bool {
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		return !p.checking
+	})
+	for _, c := range []struct {
+		name string
+		st   Status
+		want bool
+	}{
+		{"releases, main build, nothing known", Status{State: StateUpToDate, Installed: testStamp, Channel: "releases"}, true},
+		{"a ReturnTo", Status{State: StateUpToDate, Installed: testStamp, Channel: "releases", ReturnTo: "v0.4.0"}, false},
+		{"back on Main", Status{State: StateUpToDate, Installed: testStamp, Channel: "main"}, false},
+		{"a release installed", Status{State: StateUpToDate, Installed: "v0.4.0", Channel: "releases"}, false},
+	} {
+		u.mu.Lock()
+		p.tags = nil
+		p.chanNote = note
+		u.mu.Unlock()
+		if got := contains(p.notes(c.st), note); got != c.want {
+			t.Errorf("%s: note drawn %v, want %v", c.name, got, c.want)
+		}
+		u.mu.Lock()
+		kept := p.chanNote != ""
+		u.mu.Unlock()
+		if kept != c.want {
+			t.Errorf("%s: note kept %v, want %v", c.name, kept, c.want)
+		}
+	}
+	// A release tag known also ends it.
+	u.mu.Lock()
+	p.tags = []string{"v0.4.0"}
+	p.chanNote = note
+	u.mu.Unlock()
+	if contains(p.notes(Status{State: StateUpToDate, Installed: testStamp, Channel: "releases"}), note) {
+		t.Error("the note is drawn with a release tag known")
+	}
 }
 
 func TestTrustedBootHidesPicker(t *testing.T) {

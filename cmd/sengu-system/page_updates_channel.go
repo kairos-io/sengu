@@ -147,16 +147,23 @@ func (p *updatesPage) setChannel(ch string, then func(Status)) {
 // channelNotes, and what the last channel change has to say. They show
 // whether the Channel section does or not: after a return to Releases
 // with Developer options off the section is gone, and the note must stay.
+//
+// The "no release" note holds only while its cause does: Releases, a main
+// build installed, no ReturnTo and no release tag known. A refresh that
+// changes any of them (a release found, the channel or the build changed)
+// clears it for good.
 func (p *updatesPage) notes(st Status) []string {
 	out := channelNotes(st)
 	p.u.mu.Lock()
-	note := p.chanNote
-	p.u.mu.Unlock()
-	// A release found since replaces "no release" with its own offer.
-	if note != "" && st.ReturnTo == "" {
-		out = append(out, note)
+	defer p.u.mu.Unlock()
+	if p.chanNote == "" {
+		return out
 	}
-	return out
+	if st.Channel != channelReleases || !isorelease.IsMainBuild(st.Installed) || st.ReturnTo != "" || newestTag(p.tags) != "" {
+		p.chanNote = ""
+		return out
+	}
+	return append(out, p.chanNote)
 }
 
 // installTagConfirmed installs a release the user already confirmed.
