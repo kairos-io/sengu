@@ -1,13 +1,18 @@
 Sengu: unmap a window whose client unmaps it, so it maps again as a new one.
 
 Upstream: cosmic-comp epoch-1.11.0 (https://github.com/pop-os/cosmic-comp),
-src/wayland/handlers/compositor.rs, src/shell/mod.rs. Applies after 0010.
+src/wayland/handlers/compositor.rs, src/shell/mod.rs,
+src/shell/layout/floating/mod.rs. Applies after 0010.
 
 What:
 - A commit with a null buffer on an xdg_toplevel (the xdg-shell unmap) takes
   the window out of the shell and makes it pending again, as cosmic-comp
   already does for an X11 window that unmaps. Its next map goes through
   Shell::map_window: placed, on top and focused, like a new window.
+  This is for every Wayland window, not only Sengu's: as xdg-shell says for an
+  unmap, the window loses its place, tile, stack tab, workspace and maximize.
+  Not done here, as for an X11 unmap: popups are not dismissed and a grab on
+  the window is not ended.
 - The launcher and the switcher (is_sengu_panel, 0008) get no open effect.
   They now map anew on every key press, and have no icon in the dock for the
   effect to wait for (0009).
