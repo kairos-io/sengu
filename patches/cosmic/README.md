@@ -62,6 +62,12 @@ upstream aef7e8ba: the llvmpipe renderer used when there is no GPU render
 node compiles cosmic-comp's shaders too, so capturing a window with a
 frosted background no longer crashes the compositor; drop it on the COSMIC
 bump that contains that commit; it applies after 0009) and
+`cosmic-comp/0011-sengu-unmap-toplevel.patch` (a window whose client
+unmaps it leaves the layout, and its next map is a new window's, on top and
+focused; this holds for every Wayland window, which loses its place, tile and
+workspace as xdg-shell says for an unmap: the launcher and the switcher hide and show that way, and without
+this they opened behind the other windows from the second time on; the two
+panels also get no open effect; it applies after 0010) and
 `cosmic-applets/0001-sengu-dock-magnify.patch` (with `magnify` on in
 `io.kairos.Sengu.Effects`, the dock's icons grow under the pointer, the
 neighbours less, like macOS; each icon keeps its slot and grows away from
