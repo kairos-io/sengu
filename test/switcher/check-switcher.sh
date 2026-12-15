@@ -133,6 +133,8 @@ if [ "${1:-}" = --repo ]; then
         check "$p also matches the app id sengu-switcher" \
             "grep -q '^+.*\"sengu-switcher\"' $p"
     done
+    check "cosmic-comp unmaps a hidden window, so the panel maps on top again" \
+        "grep -q '^+.*fn toplevel_unmapped' patches/cosmic/cosmic-comp/0011-sengu-unmap-toplevel.patch"
     check "tools/shortcuts-cosmic.txt ties Alt+\` to the Dockerfile" \
         "grep -qF '(modifiers: [Alt], key: \"grave\"): Spawn(\"sengu switcher app-windows\"),' tools/shortcuts-cosmic.txt"
 

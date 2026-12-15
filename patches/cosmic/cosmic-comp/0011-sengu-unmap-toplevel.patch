@@ -1,0 +1,153 @@
+Sengu: unmap a window whose client unmaps it, so it maps again as a new one.
+
+Upstream: cosmic-comp epoch-1.11.0 (https://github.com/pop-os/cosmic-comp),
+src/wayland/handlers/compositor.rs, src/shell/mod.rs,
+src/shell/layout/floating/mod.rs. Applies after 0010.
+
+What:
+- A commit with a null buffer on an xdg_toplevel (the xdg-shell unmap) takes
+  the window out of the shell and makes it pending again, as cosmic-comp
+  already does for an X11 window that unmaps. Its next map goes through
+  Shell::map_window: placed, on top and focused, like a new window.
+  This is for every Wayland window, not only Sengu's: as xdg-shell says for an
+  unmap, the window loses its place, tile, stack tab, workspace and maximize.
+  Not done here, as for an X11 unmap: popups are not dismissed and a grab on
+  the window is not ended.
+- The launcher and the switcher (is_sengu_panel, 0008) get no open effect.
+  They now map anew on every key press, and have no icon in the dock for the
+  effect to wait for (0009).
+
+Why: upstream ignores that commit ("we could unmap, I guess?"). The window
+stayed in the layout, without a picture, at its old place in the stack, and
+its next buffer only made it visible again there: not raised and not focused.
+Sengu's two Gio panels hide and show this way (patches/gio/0002), so Alt+Tab
+and Super+Esc worked once. After another window was raised the panel opened
+behind it, without the keyboard, and Alt+Tab switched nothing.
+
+Drop the first part when upstream handles the unmap.
+
+diff --git a/src/shell/layout/floating/mod.rs b/src/shell/layout/floating/mod.rs
+index c3b27c1..f84de52 100644
+--- a/src/shell/layout/floating/mod.rs
++++ b/src/shell/layout/floating/mod.rs
+@@ -1896,7 +1896,7 @@ impl FloatingLayout {
+ /// Sengu: Sengu's panels, the Super+Esc launcher (cmd/sengu-launcher in
+ /// Sengu) and the Alt+Tab window switcher (cmd/sengu-switcher), have no
+ /// layer-shell, so the compositor places them.
+-fn is_sengu_panel(mapped: &CosmicMapped) -> bool {
++pub fn is_sengu_panel(mapped: &CosmicMapped) -> bool {
+     matches!(
+         mapped.active_window().app_id().as_str(),
+         "sengu-launcher" | "sengu-switcher"
+diff --git a/src/shell/mod.rs b/src/shell/mod.rs
+index 458d1d9..ec976c5 100644
+--- a/src/shell/mod.rs
++++ b/src/shell/mod.rs
+@@ -131,7 +131,7 @@ use self::{
+         window_items,
+     },
+     layout::{
+-        floating::{FloatingLayout, MaximizeMotion, ResizeState},
++        floating::{FloatingLayout, MaximizeMotion, ResizeState, is_sengu_panel},
+         tiling::{NodeDesc, ResizeForkGrab, TilingLayout},
+     },
+ };
+@@ -3459,7 +3459,9 @@ impl Shell {
+         // the same app, else the effect waits for it (pending).
+         let kind = if should_be_minimized {
+             MapKind::Minimized
+-        } else if window.has_parent() {
++        } else if window.has_parent() || is_sengu_panel(&mapped) {
++            // the launcher and the switcher map on every key press and
++            // have no icon in the dock to wait for
+             MapKind::Child
+         } else {
+             MapKind::Toplevel
+diff --git a/src/wayland/handlers/compositor.rs b/src/wayland/handlers/compositor.rs
+index 4cd5983..1fd21b4 100644
+--- a/src/wayland/handlers/compositor.rs
++++ b/src/wayland/handlers/compositor.rs
+@@ -17,7 +17,7 @@ use smithay::{
+         compositor::{
+             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
+             SurfaceAttributes, SurfaceData, TraversalAction, add_blocker, add_post_commit_hook,
+-            add_pre_commit_hook, with_states, with_surface_tree_downward,
++            add_pre_commit_hook, get_role, with_states, with_surface_tree_downward,
+         },
+         dmabuf::get_dmabuf,
+         drm_syncobj::DrmSyncobjCachedState,
+@@ -25,7 +25,8 @@ use smithay::{
+         shell::{
+             wlr_layer::LayerSurfaceAttributes,
+             xdg::{
+-                ToplevelSurface, XdgPopupSurfaceRoleAttributes, XdgToplevelSurfaceRoleAttributes,
++                ToplevelSurface, XDG_TOPLEVEL_ROLE, XdgPopupSurfaceRoleAttributes,
++                XdgToplevelSurfaceRoleAttributes,
+             },
+         },
+     },
+@@ -340,8 +341,13 @@ impl CompositorHandler for State {
+             // if it was a layer-shell surface?
+             // ignore, that will affect recompute normally
+ 
+-            // if it was a sticky / floating / tiled window
+-            // we could unmap, I guess?
++            // Sengu: if it was a sticky / floating / tiled / fullscreen window,
++            // the client unmapped its xdg_toplevel
++            if get_role(surface) == Some(XDG_TOPLEVEL_ROLE) {
++                std::mem::drop(shell);
++                self.toplevel_unmapped(surface);
++                return;
++            }
+ 
+             // if it was an x11 surface => do nothing, we will get a separate UnmapNotify anyway
+         } else {
+@@ -378,6 +384,48 @@ impl CompositorHandler for State {
+ }
+ 
+ impl State {
++    /// Sengu: a client unmapped its xdg_toplevel (a commit with a null
++    /// buffer). Take the window out of the shell and make it pending again,
++    /// as for an X11 window that unmaps, so the next map is a new window's:
++    /// placed, on top and focused.
++    fn toplevel_unmapped(&mut self, surface: &WlSurface) {
++        let output = {
++            let mut shell = self.common.shell.write();
++            let output = shell.visible_output_for_surface(surface).cloned();
++            let seat = shell.seats.last_active().clone();
++            let Some(pending) =
++                shell.unmap_surface(surface, &seat, &mut self.common.toplevel_info_state)
++            else {
++                // never mapped: it is pending already
++                return;
++            };
++            // Taking it out of its layout can send a configure. The client
++            // still has to get one for the initial commit of its next map.
++            with_states(surface, |states| {
++                if let Some(attributes) = states
++                    .data_map
++                    .get::<Mutex<XdgToplevelSurfaceRoleAttributes>>()
++                {
++                    attributes.lock().unwrap().initial_configure_sent = false;
++                }
++            });
++            if !shell
++                .pending_windows
++                .iter()
++                .any(|w| w.surface == pending.surface)
++            {
++                shell.pending_windows.push(pending);
++            }
++            if let Some(output) = output.as_ref() {
++                shell.refresh_active_space(output);
++            }
++            output
++        };
++        if let Some(output) = output.as_ref() {
++            self.backend.schedule_render(output);
++        }
++    }
++
+     fn send_initial_configure_and_map(&mut self, surface: &WlSurface) -> bool {
+         let mut shell = self.common.shell.write();
+ 
