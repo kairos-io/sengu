@@ -31,8 +31,8 @@ without the user changing anything.
   icon theme on each.
 - The parts of the mock COSMIC 1.11 does not have, which the owner wants in
   this project too: a grouped quick-settings panel (control centre), the
-  Sengu mark and the focused app's name at the left of the top bar, and
-  round window buttons on the left of the title bar.
+  Sengu mark at the left of the top bar, and round window buttons on the
+  left of the title bar.
 - The wallpaper follows light and dark: the day picture in light mode, the
   night picture in dark mode, as in the mock.
 
@@ -225,7 +225,7 @@ differs):
 The dock favourites stay as today
 (`rootfs-cosmic/usr/share/cosmic/com.system76.CosmicAppList/v1/favorites`).
 
-### Top bar: the Sengu mark and the focused app
+### Top bar: the Sengu mark
 
 A new COSMIC panel applet, in this repository (Rust, libcosmic's applet
 API, built in the COSMIC stages like the upstream applets), at the left of
@@ -234,10 +234,11 @@ the top bar:
 - The Sengu mark, monochrome in the panel's text colour (like the tray
   icon, #127). Clicking it opens the Sengu menu (`sengu-menu`), as the
   Apple menu does on macOS; Super+Escape still opens it too.
-- Next to it, in semibold, the name of the focused app (from the toplevel
-  info protocol the app list applet already uses), empty on the desktop.
+- Nothing else. The first version also showed the name of the focused app
+  next to the mark. It was removed: the workspaces come right after it, so
+  they moved with every change of focus.
 
-The workspaces move to its right, as in the mock.
+The workspaces are to its right, as in the mock, and stay in one place.
 
 ### Quick settings (control centre)
 

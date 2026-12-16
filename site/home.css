@@ -114,7 +114,6 @@
   display: flex; align-items: center; gap: 1.2cqw; padding: 0 1.6cqw;
   background: rgb(13 12 10 / 0.82); color: var(--subtext); font-size: 1.15cqw; line-height: 1;
 }
-.sc-bar b { font-weight: 600; color: var(--text); }
 .sc-mark { height: 62%; width: auto; aspect-ratio: 1; }
 .sc-clock { position: absolute; left: 50%; transform: translateX(-50%); }
 .sc-tray { margin-left: auto; display: flex; gap: 0.9cqw; }

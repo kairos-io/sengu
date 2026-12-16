@@ -1,26 +1,19 @@
-//! The Sengu mark at the left of the COSMIC top bar, and the name of the
-//! focused app next to it, like the Apple menu and the app menu on macOS.
-//! Clicking it opens the Sengu menu (`sengu-menu`), which Super+Escape
-//! also opens.
+//! The Sengu mark at the left of the COSMIC top bar. Clicking it opens the
+//! Sengu menu (`sengu-menu`), which Super+Escape also opens.
+//!
+//! The button has a fixed size on purpose: the workspaces come right after it
+//! in the bar, so anything here that changes width moves them under the
+//! pointer.
 //!
 //! See docs/superpowers/specs/2026-11-20-sengu-look-design.md, "Top bar: the
-//! Sengu mark and the focused app".
+//! Sengu mark".
 
-mod focus;
-mod name;
-
-use std::{collections::HashSet, process::Command, rc::Rc, sync::LazyLock};
+use std::{process::Command, sync::LazyLock};
 
 use cosmic::{
-    Element, Task, app,
-    desktop::fde,
-    iced::{self, Alignment, Length},
-    theme,
+    Element, Task, app, iced,
     widget::{self, Id, autosize},
 };
-
-use focus::Focus;
-use name::DesktopEntryName;
 
 /// The mark: the small drawing of docs/assets/sengu-mark.svg (two slots under
 /// a line, one filled; the shapes cmd/sengu/icons.go draws for the tray)
@@ -31,60 +24,21 @@ const MARK_SVG: &[u8] = include_bytes!("../data/icons/scalable/apps/io.kairos.Se
 /// The program the mark opens.
 const MENU: &str = "sengu-menu";
 
-/// The longest name shown, in characters.
-const MAX_NAME: usize = 40;
-
 static AUTOSIZE_MAIN_ID: LazyLock<Id> = LazyLock::new(|| Id::new("autosize-main"));
 
 fn main() -> iced::Result {
     tracing_subscriber::fmt::init();
     let _ = tracing_log::LogTracer::init();
-    focus::close_privileged_socket_on_exec();
     cosmic::applet::run::<Mark>(())
 }
 
 struct Mark {
     core: cosmic::app::Core,
-    locales: Vec<String>,
-    entries: Vec<DesktopEntryName>,
-    /// App IDs with no desktop entry even after a reload, so a window that
-    /// has none does not reload the entries at every title change.
-    unknown: HashSet<String>,
-    focus: Focus,
 }
 
 #[derive(Debug, Clone)]
 enum Message {
     Press,
-    Focus(Focus),
-}
-
-/// The name of every desktop entry on the system, in the session's language.
-fn desktop_entries(locales: &[String]) -> Vec<DesktopEntryName> {
-    fde::Iter::new(fde::default_paths())
-        .filter_map(|p| fde::DesktopEntry::from_path(p, Some(locales)).ok())
-        .map(|e| DesktopEntryName {
-            id: e.id().to_string(),
-            wm_class: e.startup_wm_class().map(str::to_string),
-            name: e.name(locales).map(|n| n.to_string()).unwrap_or_default(),
-        })
-        .collect()
-}
-
-impl Mark {
-    fn has_entry(&self, app_id: &str) -> bool {
-        self.entries.iter().any(|e| {
-            e.id.eq_ignore_ascii_case(app_id)
-                || e.wm_class.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(app_id))
-        })
-    }
-
-    fn name(&self) -> String {
-        name::shorten(
-            &name::display_name(&self.focus.app_id, &self.focus.title, &self.entries),
-            MAX_NAME,
-        )
-    }
 }
 
 impl cosmic::Application for Mark {
@@ -94,18 +48,7 @@ impl cosmic::Application for Mark {
     const APP_ID: &'static str = "io.kairos.Sengu.Mark";
 
     fn init(core: cosmic::app::Core, _flags: ()) -> (Self, app::Task<Message>) {
-        let locales = fde::get_languages_from_env();
-        let entries = desktop_entries(&locales);
-        (
-            Self {
-                core,
-                locales,
-                entries,
-                unknown: HashSet::new(),
-                focus: Focus::default(),
-            },
-            Task::none(),
-        )
+        (Self { core }, Task::none())
     }
 
     fn core(&self) -> &cosmic::app::Core {
@@ -123,12 +66,8 @@ impl cosmic::Application for Mark {
     fn update(&mut self, message: Message) -> app::Task<Message> {
         match message {
             Message::Press => {
-                // The panel's Wayland sockets are this applet's, not the menu's.
-                match Command::new(MENU)
-                    .env_remove("WAYLAND_SOCKET")
-                    .env_remove("X_PRIVILEGED_WAYLAND_SOCKET")
-                    .spawn()
-                {
+                // The panel's Wayland socket is this applet's, not the menu's.
+                match Command::new(MENU).env_remove("WAYLAND_SOCKET").spawn() {
                     Ok(mut child) => {
                         std::thread::spawn(move || {
                             let _ = child.wait();
@@ -137,63 +76,20 @@ impl cosmic::Application for Mark {
                     Err(err) => tracing::error!("cannot start {MENU}: {err}"),
                 }
             }
-            Message::Focus(focus) => {
-                // An app installed since the applet started: read the entries again, once.
-                let id = &focus.app_id;
-                if !id.is_empty() && !self.unknown.contains(id) && !self.has_entry(id) {
-                    self.entries = desktop_entries(&self.locales);
-                    if !self.has_entry(id) {
-                        self.unknown.insert(id.clone());
-                    }
-                }
-                self.focus = focus;
-            }
         }
         Task::none()
     }
 
     fn view(&self) -> Element<'_, Message> {
-        let applet = &self.core.applet;
-        let (icon_w, icon_h) = applet.suggested_size(true);
-        let (major_pad, minor_pad) = applet.suggested_padding(true);
-        let mark = widget::icon(widget::icon::from_svg_bytes(MARK_SVG).symbolic(true))
-            .class(theme::Svg::Custom(Rc::new(|theme| iced::widget::svg::Style {
-                color: Some(theme.cosmic().background(theme.transparent).on.into()),
-            })))
-            .width(Length::Fixed(f32::from(icon_w)))
-            .height(Length::Fixed(f32::from(icon_h)));
-
-        let content: Element<'_, Message> = if applet.is_horizontal() {
-            // As the stock time applet does: a row as tall as an icon button
-            // (an empty space of that height), its items centred in it, in a
-            // button padded only along the bar. A fixed-height button would
-            // put its content at the top.
-            let name = self.name();
-            let mut row = widget::row::with_capacity(2)
-                .push(mark)
-                .spacing(self.core.system_theme().cosmic().space_xs())
-                .align_y(Alignment::Center);
-            if !name.is_empty() {
-                row = row.push(applet.text(name).font(cosmic::font::semibold()));
-            }
-            let tall = widget::space::vertical().height(Length::Fixed(f32::from(icon_h + 2 * minor_pad)));
-            widget::button::custom(iced::widget::row![row, tall].align_y(Alignment::Center))
-                .padding([0, major_pad])
-                .class(theme::Button::AppletIcon)
-                .on_press_down(Message::Press)
-                .into()
-        } else {
-            // On a vertical panel there is no room for a name: the mark alone.
-            applet
-                .button_from_element(mark, true)
-                .on_press_down(Message::Press)
-                .into()
-        };
-        autosize::autosize(content, AUTOSIZE_MAIN_ID.clone()).into()
-    }
-
-    fn subscription(&self) -> iced::Subscription<Message> {
-        focus::subscription().map(Message::Focus)
+        let mark = widget::icon::from_svg_bytes(MARK_SVG).symbolic(true);
+        autosize::autosize(
+            self.core
+                .applet
+                .icon_button_from_handle(mark)
+                .on_press_down(Message::Press),
+            AUTOSIZE_MAIN_ID.clone(),
+        )
+        .into()
     }
 }
 
