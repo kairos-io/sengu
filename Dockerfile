@@ -2259,18 +2259,28 @@ ARG INTER_SHA256=9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11
 # renovate: datasource=github-releases depName=JetBrains/JetBrainsMono extractVersion=^v(?<version>\d+(\.\d+)*)$
 ARG JETBRAINS_MONO_VERSION=2.304
 ARG JETBRAINS_MONO_SHA256=6f6376c6ed2960ea8a963cd7387ec9d76e3f629125bc33d1fdcd7eb7012f7bbf
+# Noto Sans Symbols 2 (SIL OFL 1.1) covers Miscellaneous Technical and
+# Geometric Shapes Extended, for example U+23F5, which no other installed font
+# has. The release zip is the only download; one unhinted TTF comes out of it.
+# renovate: datasource=github-releases depName=notofonts/symbols extractVersion=^NotoSansSymbols2-v(?<version>\d+(\.\d+)*)$
+ARG NOTO_SYMBOLS2_VERSION=2.008
+ARG NOTO_SYMBOLS2_SHA256=346c930bbe8eb946701a05c54e9c11a2094dee1d93c387bf1771c0a3e335688f
 WORKDIR /tmp
 RUN curl --retry 5 --retry-delay 3 --retry-all-errors -fL https://github.com/rsms/inter/releases/download/v${INTER_VERSION}/Inter-${INTER_VERSION}.zip -o inter.zip && \
     echo "${INTER_SHA256}  inter.zip" | sha256sum -c - && \
     curl --retry 5 --retry-delay 3 --retry-all-errors -fL https://github.com/JetBrains/JetBrainsMono/releases/download/v${JETBRAINS_MONO_VERSION}/JetBrainsMono-${JETBRAINS_MONO_VERSION}.zip -o jbm.zip && \
     echo "${JETBRAINS_MONO_SHA256}  jbm.zip" | sha256sum -c - && \
-    python3 -m zipfile -e inter.zip inter && python3 -m zipfile -e jbm.zip jbm && \
+    curl --retry 5 --retry-delay 3 --retry-all-errors -fL https://github.com/notofonts/symbols/releases/download/NotoSansSymbols2-v${NOTO_SYMBOLS2_VERSION}/NotoSansSymbols2-v${NOTO_SYMBOLS2_VERSION}.zip -o ns2.zip && \
+    echo "${NOTO_SYMBOLS2_SHA256}  ns2.zip" | sha256sum -c - && \
+    python3 -m zipfile -e inter.zip inter && python3 -m zipfile -e jbm.zip jbm && python3 -m zipfile -e ns2.zip ns2 && \
     f=/sengu-fonts/usr/share/fonts l=/sengu-fonts/usr/share/licenses && \
     install -Dm0644 -t $f/inter inter/InterVariable.ttf inter/InterVariable-Italic.ttf && \
     install -Dm0644 -t $l/inter inter/LICENSE.txt && \
     install -Dm0644 -t $f/jetbrains-mono 'jbm/fonts/variable/JetBrainsMono[wght].ttf' 'jbm/fonts/variable/JetBrainsMono-Italic[wght].ttf' && \
     install -Dm0644 -t $l/jetbrains-mono jbm/OFL.txt && \
-    rm -rf inter.zip jbm.zip inter jbm
+    install -Dm0644 -t $f/noto-sans-symbols-2 ns2/NotoSansSymbols2/unhinted/ttf/NotoSansSymbols2-Regular.ttf && \
+    install -Dm0644 -t $l/noto-sans-symbols-2 ns2/OFL.txt && \
+    rm -rf inter.zip jbm.zip ns2.zip inter jbm ns2
 
 # Emoji, on every variant: the Noto Color Emoji font (SIL OFL 1.1) and the
 # list that sengu-emoji, the emoji picker, shows. Data only. 60-sengu.conf
