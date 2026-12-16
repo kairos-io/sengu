@@ -582,6 +582,7 @@ func (d *Daemon) Check(ctx context.Context) error {
 	}
 	d.job = nil
 	if err != nil {
+		err = explainNetErr(err)
 		d.setLocked(StateError, "could not check for updates: "+err.Error())
 		return err
 	}
